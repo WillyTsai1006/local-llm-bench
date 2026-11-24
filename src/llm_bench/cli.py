@@ -9,6 +9,8 @@ from llm_bench.model import load_model
 
 from llm_bench.benchmark import run_repeated_benchmark
 
+from llm_bench.result import save_json
+
 app = typer.Typer()
 console = Console()
 
@@ -28,7 +30,10 @@ def system() -> None:
     table.add_column("Value")
 
     table.add_row("Python", info["python_version"])
+    table.add_row("PyTorch", info["torch_version"])
     table.add_row("CUDA Available", str(info["cuda_available"]))
+    table.add_row("CUDA Runtime", str(info["cuda_runtime"]))
+    table.add_row("NVIDIA Driver", info["driver_version"])
     table.add_row("GPU", info["gpu_name"])
     table.add_row("VRAM", f"{info['vram_gb']:.2f} GB")
 
@@ -42,6 +47,10 @@ def run(
     runs: int = typer.Option(5, help="Number of measured runs"),
     warmup_runs: int = typer.Option(1, help="Number of warm-up runs"),
     max_new_tokens: int = typer.Option(64, help="Maximum generated tokens"),
+    output: str | None = typer.Option(
+        None,
+        help="Path to save benchmark result as JSON",
+    ),
 ) -> None:
     """Run a local LLM inference."""
 
@@ -51,6 +60,7 @@ def run(
         llm,
         tokenizer,
         prompt,
+        model_name=model,
         runs=runs,
         warmup_runs=warmup_runs,
         max_new_tokens=max_new_tokens,
@@ -64,7 +74,7 @@ def run(
     table.add_column("Value")
 
     latency = result["latency_stats"]
-    throughput = result["throughput_stats"]
+    throughput = result["decode_throughput_stats"]
     ttft = result["ttft_stats"]
     decode_latency = result["decode_latency_stats"]
 
@@ -110,6 +120,16 @@ def run(
     )
 
     console.print(table)
+
+    if output is not None:
+        save_json(
+            result,
+            output,
+        )
+
+        console.print(
+            f"Result saved to {output}"
+        )
 
 
 if __name__ == "__main__":

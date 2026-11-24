@@ -7,8 +7,10 @@ from pynvml import (
     nvmlDeviceGetMemoryInfo,
     nvmlDeviceGetName,
     nvmlInit,
+    nvmlSystemGetDriverVersion,
 )
 
+import torch
 
 def get_system_info() -> dict:
     nvmlInit()
@@ -18,7 +20,10 @@ def get_system_info() -> dict:
 
     return {
         "python_version": platform.python_version(),
-        "cuda_available": True,
+        "torch_version": torch.__version__,
+        "cuda_available": torch.cuda.is_available(),
+        "cuda_runtime": torch.version.cuda,
+        "driver_version": nvmlSystemGetDriverVersion(),
         "gpu_name": nvmlDeviceGetName(handle),
         "vram_gb": memory.total / (1024**3),
     }

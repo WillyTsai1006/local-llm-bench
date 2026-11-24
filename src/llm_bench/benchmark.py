@@ -4,7 +4,7 @@ import torch
 
 from llm_bench.metrics import calculate_throughput, summarize
 
-from llm_bench.gpu import NvmlMemoryMonitor
+from llm_bench.gpu import NvmlMemoryMonitor, get_system_info
 
 
 def run_benchmark(
@@ -51,7 +51,7 @@ def run_benchmark(
 
         generated_tokens_list.append(next_token)
 
-        past_key_values = outputs.past_key_values
+        cache = outputs.cache
         attention_mask = inputs["attention_mask"]
         current_token = next_token
 
@@ -72,7 +72,7 @@ def run_benchmark(
             outputs = model(
                 input_ids=current_token,
                 attention_mask=attention_mask,
-                past_key_values=past_key_values,
+                cache=cache,
                 use_cache=True,
             )
 
@@ -84,7 +84,7 @@ def run_benchmark(
 
             generated_tokens_list.append(next_token)
 
-            past_key_values = outputs.past_key_values
+            cache = outputs.cache
             current_token = next_token
 
         torch.cuda.synchronize()
@@ -137,7 +137,7 @@ def run_benchmark(
         "ttft": ttft,
         "decode_latency": decode_latency,
         "generated_tokens": generated_tokens,
-        "throughput": decode_throughput,
+        "decode_throughput": decode_throughput,
         "peak_allocated_gb": peak_allocated_gb,
         "peak_reserved_gb": peak_reserved_gb,
         "nvml_peak_used_gb": nvml_peak_used_gb,
@@ -148,6 +148,7 @@ def run_repeated_benchmark(
     model,
     tokenizer,
     prompt: str,
+    model_name: str,
     runs: int = 5,
     warmup_runs: int = 1,
     max_new_tokens: int = 64,
@@ -194,8 +195,8 @@ def run_repeated_benchmark(
         for result in results
     ]
 
-    throughputs = [
-        result["throughput"]
+    decode_throughputs = [
+        result["decode_throughput"]
         for result in results
     ]
 
@@ -214,16 +215,29 @@ def run_repeated_benchmark(
         for result in results
     ]
 
+    system_info = get_system_info()
+
     return {
+        "system": system_info,
+        "config": {
+            "model": model_name,
+            "prompt": prompt,
+            "runs": runs,
+            "warmup_runs": warmup_runs,
+            "max_new_tokens": max_new_tokens,
+        },
+
         "runs": results,
         "latency_stats": summarize(latencies),
         "ttft_stats": summarize(ttfts),
         "decode_latency_stats": summarize(decode_latencies),
-        "throughput_stats": summarize(throughputs),
+        "decode_throughput_stats": summarize(decode_throughputs),
+
         "peak_allocated_gb": max(peak_allocated),
         "peak_reserved_gb": max(peak_reserved),
+        "nvml_peak_used_gb": max(nvml_peaks),
+
         "generated_tokens": results[0]["generated_tokens"],
         "text": results[-1]["text"],
         "first_inference_latency": cold_result["latency"],
-        "nvml_peak_used_gb": max(nvml_peaks),
     }
