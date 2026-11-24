@@ -1,135 +1,164 @@
+from pathlib import Path
+from typing import Optional
 import typer
-
 from rich.console import Console
 from rich.table import Table
 
+from llm_bench.benchmark import run_benchmark_experiment
+from llm_bench.comparator import compare_results, render_comparison_table
+from llm_bench.config import BenchmarkConfig, SweepConfig
 from llm_bench.gpu import get_system_info
+from llm_bench.result import export_runs_csv, export_summary_csv, save_json
+from llm_bench.sweep import render_sweep_table, run_sweep
 
-from llm_bench.model import load_model
-
-from llm_bench.benchmark import run_repeated_benchmark
-
-from llm_bench.result import save_json
-
-app = typer.Typer()
+app = typer.Typer(help="Local LLM Bench — Local LLM inference benchmarking suite")
 console = Console()
 
-@app.callback()
-def main() -> None:
-    """Local LLM inference benchmarking tool."""
-    pass
 
 @app.command()
 def system() -> None:
-    """Display local Python, CUDA, and GPU information."""
+    """Inspect local hardware, Python, PyTorch, and NVIDIA GPU environment."""
     info = get_system_info()
 
-    table = Table(title="System Information")
-
-    table.add_column("Property")
-    table.add_column("Value")
+    table = Table(title="System & Hardware Information")
+    table.add_column("Property", style="cyan")
+    table.add_column("Value", style="magenta")
 
     table.add_row("Python", info["python_version"])
-    table.add_row("PyTorch", info["torch_version"])
+    table.add_row("PyTorch", str(info["torch_version"]))
     table.add_row("CUDA Available", str(info["cuda_available"]))
     table.add_row("CUDA Runtime", str(info["cuda_runtime"]))
-    table.add_row("NVIDIA Driver", info["driver_version"])
-    table.add_row("GPU", info["gpu_name"])
-    table.add_row("VRAM", f"{info['vram_gb']:.2f} GB")
+    table.add_row("NVIDIA Driver", str(info["driver_version"]))
+    table.add_row("GPU Name", str(info["gpu_name"]))
+    table.add_row("Compute Capability", str(info["gpu_compute_capability"]))
+    vram_str = f"{info['vram_total_gib']:.2f} GiB" if info["vram_total_gib"] is not None else "N/A"
+    table.add_row("Total VRAM", vram_str)
+    table.add_row("CPU Model", str(info["cpu_model"]))
+    ram_str = f"{info['host_ram_gib']:.2f} GiB" if info["host_ram_gib"] is not None else "N/A"
+    table.add_row("Host RAM", ram_str)
 
     console.print(table)
 
-@app.command()
+
 @app.command()
 def run(
-    model: str = typer.Option(..., help="Hugging Face model name"),
-    prompt: str = typer.Option(..., help="Prompt text"),
-    runs: int = typer.Option(5, help="Number of measured runs"),
-    warmup_runs: int = typer.Option(1, help="Number of warm-up runs"),
-    max_new_tokens: int = typer.Option(64, help="Maximum generated tokens"),
-    output: str | None = typer.Option(
-        None,
-        help="Path to save benchmark result as JSON",
-    ),
+    model: str = typer.Option("Qwen/Qwen2.5-0.5B", "--model", "-m", help="Hugging Face model ID or local directory"),
+    prompt: str = typer.Option("Explain Linux virtual memory in simple terms.", "--prompt", "-p", help="Benchmark input prompt"),
+    runs: int = typer.Option(5, "--runs", "-r", min=1, help="Number of measured runs"),
+    warmup_runs: int = typer.Option(1, "--warmup-runs", "-w", min=0, help="Number of warm-up runs (discarded from stats)"),
+    max_new_tokens: int = typer.Option(64, "--max-new-tokens", "-n", min=0, help="Maximum generated tokens"),
+    prompt_tokens: Optional[int] = typer.Option(None, "--prompt-tokens", help="Synthesize exact prompt token length"),
+    precision: str = typer.Option("float16", "--precision", help="Model precision: float16, bfloat16, float32"),
+    device: str = typer.Option("cuda", "--device", help="Target execution device (cuda or cpu)"),
+    ignore_eos: bool = typer.Option(True, "--ignore-eos/--natural-eos", help="Ignore EOS for fixed token generation"),
+    local_files_only: bool = typer.Option(True, "--local-files-only/--allow-hub", help="Force offline loading from cache"),
+    output: Optional[str] = typer.Option(None, "--output", "-o", help="Path to save result as JSON"),
+    output_csv: Optional[str] = typer.Option(None, "--output-csv", help="Path to export individual runs as CSV"),
+    telemetry: bool = typer.Option(True, "--telemetry/--no-telemetry", help="Enable NVML background telemetry"),
 ) -> None:
-    """Run a local LLM inference."""
-
-    tokenizer, llm = load_model(model)
-
-    result = run_repeated_benchmark(
-        llm,
-        tokenizer,
-        prompt,
-        model_name=model,
+    """Run single-GPU inference benchmark."""
+    config = BenchmarkConfig(
+        model=model,
+        prompt=prompt,
         runs=runs,
         warmup_runs=warmup_runs,
         max_new_tokens=max_new_tokens,
+        prompt_tokens=prompt_tokens,
+        precision=precision,  # type: ignore
+        device=device,
+        ignore_eos=ignore_eos,
+        local_files_only=local_files_only,
+        enable_telemetry=telemetry,
     )
 
-    console.print(result["text"])
+    console.print(f"[bold cyan]Benchmarking {model} on {device} ({precision})...[/bold cyan]")
+    result = run_benchmark_experiment(config)
 
-    table = Table(title="Benchmark Results")
+    # Display results table
+    table = Table(title="Benchmark Results (v1.0.0)")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", style="magenta")
 
-    table.add_column("Metric")
-    table.add_column("Value")
+    table.add_row("Model", str(result.config["model"]))
+    table.add_row("Precision", str(result.config["precision"]))
+    table.add_row("Prompt Tokens", str(result.runs[0].prompt_tokens if result.runs else 0))
+    table.add_row("Generated Tokens", str(result.runs[0].generated_tokens if result.runs else 0))
+    table.add_row("Model Load Latency", f"{result.summary.model_load_latency_s:.3f} s" if result.summary.model_load_latency_s else "N/A")
+    table.add_row("First Inference Latency", f"{result.summary.first_inference_latency_s:.3f} s" if result.summary.first_inference_latency_s else "N/A")
+    table.add_row("Warm Runs Measured", str(len([r for r in result.runs if not r.is_warmup and not r.is_cold])))
+    table.add_row("Mean E2E Latency", f"{result.summary.e2e_latency_s.mean:.3f} s (std: {result.summary.e2e_latency_s.std:.4f})")
 
-    latency = result["latency_stats"]
-    throughput = result["decode_throughput_stats"]
-    ttft = result["ttft_stats"]
-    decode_latency = result["decode_latency_stats"]
+    if result.summary.ttft_s:
+        table.add_row("Mean TTFT", f"{result.summary.ttft_s.mean * 1000.0:.2f} ms")
+    if result.summary.decode_latency_s:
+        table.add_row("Mean Decode Latency", f"{result.summary.decode_latency_s.mean:.3f} s")
+    if result.summary.decode_throughput_tok_s:
+        table.add_row("Mean Decode Throughput", f"{result.summary.decode_throughput_tok_s.mean:.2f} tokens/s")
+    if result.summary.e2e_throughput_tok_s:
+        table.add_row("Mean E2E Gen Throughput", f"{result.summary.e2e_throughput_tok_s.mean:.2f} tokens/s")
+    if result.summary.tpot_ms:
+        table.add_row("Mean TPOT", f"{result.summary.tpot_ms.mean:.2f} ms/token")
 
-    table.add_row("Runs", str(runs))
-    table.add_row("First Inference Latency",f"{result['first_inference_latency']:.3f} s",)
-    table.add_row("Warm-up Runs", str(warmup_runs))
-    table.add_row("Generated Tokens", str(result["generated_tokens"]))
-
-    table.add_row("Mean Latency", f"{latency['mean']:.3f} s")
-    table.add_row("Median Latency", f"{latency['median']:.3f} s")
-    table.add_row("Min Latency", f"{latency['min']:.3f} s")
-    table.add_row("Max Latency", f"{latency['max']:.3f} s")
-    table.add_row("Latency Std Dev", f"{latency['std']:.3f} s")
-
-    table.add_row(
-        "Peak Allocated",
-        f"{result['peak_allocated_gb']:.2f} GB",
-    )
-
-    table.add_row(
-        "Peak Reserved",
-        f"{result['peak_reserved_gb']:.2f} GB",
-    )
-
-    table.add_row(
-        "NVML Peak Used",
-        f"{result['nvml_peak_used_gb']:.2f} GB",
-    )
-
-    table.add_row(
-        "Mean TTFT",
-        f"{ttft['mean'] * 1000:.2f} ms",
-    )
-
-    table.add_row(
-        "Mean Decode Latency",
-        f"{decode_latency['mean']:.3f} s",
-    )
-
-    table.add_row(
-        "Mean Decode Throughput",
-        f"{throughput['mean']:.2f} tokens/s",
-    )
+    if result.summary.pytorch_peak_allocated_gib is not None:
+        table.add_row("PyTorch Peak Allocated", f"{result.summary.pytorch_peak_allocated_gib:.2f} GiB")
+    if result.summary.pytorch_peak_reserved_gib is not None:
+        table.add_row("PyTorch Peak Reserved", f"{result.summary.pytorch_peak_reserved_gib:.2f} GiB")
+    if result.summary.nvml_peak_used_gib is not None:
+        table.add_row("NVML Sampled Peak Device Memory", f"{result.summary.nvml_peak_used_gib:.2f} GiB")
 
     console.print(table)
 
-    if output is not None:
-        save_json(
-            result,
-            output,
-        )
+    if output:
+        save_json(result, output)
+        console.print(f"[green]Saved JSON benchmark result to {output}[/green]")
 
-        console.print(
-            f"Result saved to {output}"
-        )
+    if output_csv:
+        export_runs_csv(result, output_csv)
+        console.print(f"[green]Saved CSV run log to {output_csv}[/green]")
+
+
+@app.command()
+def sweep(
+    model: str = typer.Option("Qwen/Qwen2.5-0.5B", "--model", "-m"),
+    prompt_lengths: str = typer.Option("32,128,512", "--prompt-lengths", help="Comma-separated input token lengths"),
+    output_lengths: str = typer.Option("32,64,128", "--output-lengths", help="Comma-separated output token lengths"),
+    precision: str = typer.Option("float16", "--precision"),
+    runs: int = typer.Option(3, "--runs", "-r"),
+    warmup_runs: int = typer.Option(1, "--warmup-runs", "-w"),
+    output_dir: str = typer.Option("results/sweep", "--output-dir"),
+) -> None:
+    """Run a prompt-length and output-length workload sweep."""
+    p_lens = [int(x.strip()) for x in prompt_lengths.split(",") if x.strip()]
+    out_lens = [int(x.strip()) for x in output_lengths.split(",") if x.strip()]
+
+    sweep_cfg = SweepConfig(
+        model=model,
+        prompt_lengths=p_lens,
+        output_lengths=out_lens,
+        precision=precision,  # type: ignore
+        runs=runs,
+        warmup_runs=warmup_runs,
+        output_dir=output_dir,
+    )
+
+    results = run_sweep(sweep_cfg)
+    summary_table = render_sweep_table(results)
+    console.print(summary_table)
+
+
+@app.command()
+def compare(
+    files: list[str] = typer.Argument(..., help="JSON result file paths or glob patterns (e.g. results/*.json)"),
+    output_csv: Optional[str] = typer.Option(None, "--output-csv", help="Optional CSV file path to export comparison"),
+) -> None:
+    """Compare benchmark results across models or configurations."""
+    results = compare_results(files)
+    table = render_comparison_table(results)
+    console.print(table)
+
+    if output_csv:
+        export_summary_csv(results, output_csv)
+        console.print(f"[green]Saved comparison table to {output_csv}[/green]")
 
 
 if __name__ == "__main__":
