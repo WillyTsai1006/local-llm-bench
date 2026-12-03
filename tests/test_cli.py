@@ -18,3 +18,11 @@ def test_cli_help():
     assert "run" in result.stdout
     assert "sweep" in result.stdout
     assert "compare" in result.stdout
+
+
+def test_cli_invalid_params():
+    res_runs = runner.invoke(app, ["run", "--runs", "0"])
+    assert res_runs.exit_code != 0
+
+    res_prec = runner.invoke(app, ["run", "--precision", "fp8_invalid"])
+    assert res_prec.exit_code != 0

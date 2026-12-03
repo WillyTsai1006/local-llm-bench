@@ -1,5 +1,5 @@
+import importlib.metadata
 import platform
-import subprocess
 import threading
 import time
 from typing import Any
@@ -14,11 +14,33 @@ try:
         nvmlInit,
         nvmlShutdown,
         nvmlSystemGetDriverVersion,
-        NVMLError,
     )
     NVML_AVAILABLE = True
 except ImportError:
     NVML_AVAILABLE = False
+
+
+def get_dependency_versions() -> dict[str, str]:
+    pkgs = [
+        "torch",
+        "transformers",
+        "tokenizers",
+        "pydantic",
+        "numpy",
+        "typer",
+        "rich",
+        "nvidia-ml-py",
+        "httpx2",
+        "h11",
+        "PyYAML",
+    ]
+    versions: dict[str, str] = {}
+    for pkg in pkgs:
+        try:
+            versions[pkg] = importlib.metadata.version(pkg)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    return versions
 
 
 def get_system_info() -> dict[str, Any]:
@@ -56,7 +78,6 @@ def get_system_info() -> dict[str, Any]:
         except Exception:
             pass
 
-    # CPU Model
     cpu_model = platform.processor() or "Unknown"
     try:
         with open("/proc/cpuinfo") as f:
@@ -67,7 +88,6 @@ def get_system_info() -> dict[str, Any]:
     except Exception:
         pass
 
-    # Host RAM
     host_ram_gib = None
     try:
         with open("/proc/meminfo") as f:
@@ -90,6 +110,7 @@ def get_system_info() -> dict[str, Any]:
         "vram_total_gib": vram_gib,
         "cpu_model": cpu_model,
         "host_ram_gib": host_ram_gib,
+        "dependency_versions": get_dependency_versions(),
     }
 
 
@@ -102,6 +123,7 @@ class NvmlMemoryMonitor:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._initialized = False
+        self._handle = None
 
     def __enter__(self):
         self.start()

@@ -1,0 +1,77 @@
+{
+  "pairs": 5,
+  "telemetry_on": {
+    "e2e_latency_mean_s": 1.495538421208039,
+    "e2e_latency_std_s": 0.021186250215089932,
+    "decode_throughput_mean_tok_s": 48.67433114854147,
+    "decode_throughput_std_tok_s": 0.786923734990964
+  },
+  "telemetry_off": {
+    "e2e_latency_mean_s": 1.4686368865892292,
+    "e2e_latency_std_s": 0.02841240827743326,
+    "decode_throughput_mean_tok_s": 49.71917929024539,
+    "decode_throughput_std_tok_s": 1.1345352694920214
+  },
+  "trials": [
+    {
+      "pair": 0,
+      "telemetry": true,
+      "e2e_latency_s": 1.5344602779950947,
+      "decode_throughput_tok_s": 47.24434823080953
+    },
+    {
+      "pair": 0,
+      "telemetry": false,
+      "e2e_latency_s": 1.4859231320442632,
+      "decode_throughput_tok_s": 49.01838574130483
+    },
+    {
+      "pair": 1,
+      "telemetry": false,
+      "e2e_latency_s": 1.44632427894976,
+      "decode_throughput_tok_s": 50.57038980847283
+    },
+    {
+      "pair": 1,
+      "telemetry": true,
+      "e2e_latency_s": 1.4903601920232177,
+      "decode_throughput_tok_s": 48.847144547485826
+    },
+    {
+      "pair": 2,
+      "telemetry": true,
+      "e2e_latency_s": 1.4953962509753183,
+      "decode_throughput_tok_s": 48.65745647900819
+    },
+    {
+      "pair": 2,
+      "telemetry": false,
+      "e2e_latency_s": 1.474383914959617,
+      "decode_throughput_tok_s": 49.45621769945122
+    },
+    {
+      "pair": 3,
+      "telemetry": false,
+      "e2e_latency_s": 1.5083163459785283,
+      "decode_throughput_tok_s": 48.171597103252935
+    },
+    {
+      "pair": 3,
+      "telemetry": true,
+      "e2e_latency_s": 1.4870446720160544,
+      "decode_throughput_tok_s": 48.987586230614646
+    },
+    {
+      "pair": 4,
+      "telemetry": true,
+      "e2e_latency_s": 1.4704307130305097,
+      "decode_throughput_tok_s": 49.63512025478917
+    },
+    {
+      "pair": 4,
+      "telemetry": false,
+      "e2e_latency_s": 1.4282367610139772,
+      "decode_throughput_tok_s": 51.37930609874515
+    }
+  ]
+}

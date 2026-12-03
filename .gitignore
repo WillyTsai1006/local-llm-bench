@@ -22,6 +22,6 @@ venv/
 # OS
 .DS_Store
 
-# Benchmark results
+# Ad-hoc benchmark results (preserved benchmark experiments live under experiments/)
 results/*
 !results/.gitkeep

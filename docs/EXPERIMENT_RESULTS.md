@@ -1,53 +1,48 @@
-# Empirical Benchmark Experiments & Analysis Report (v1.0.0)
+# Empirical Benchmark Experiments & Analysis Report
 
-**Date:** 2026-11-25
-**Hardware:** NVIDIA GeForce GTX 1650 with Max-Q Design (4096 MiB VRAM, SM 7.5 Turing, No Tensor Cores)
-**Host OS:** Fedora Linux (Kernel 6.x), Python 3.15.0, PyTorch 2.15.0+cu132
+**Hardware:** NVIDIA GeForce GTX 1650 with Max-Q Design (4096 MiB VRAM, SM 7.5 Turing, no Tensor Cores)  
+**Host OS:** Fedora Linux, Python 3.15.2 (`.venv`), PyTorch 2.15.0+cu132, Transformers 5.24.0
 
 ---
 
-## 1. Sequence Length Sweeps (Input Tokens vs. TTFT & Decode Throughput)
+## 1. v1.0 Sequence Length Sweep (5 Measured Runs per Cell)
 
-A 6-cell parameter sweep was executed over `Qwen/Qwen2.5-0.5B` examining input prompt length ($32, 128, 256$) versus output token generation length ($32, 64$).
+Executed using `experiments/v1/sweep_config.yaml` on `Qwen/Qwen2.5-0.5B` (`float16`, `ignore_eos=True`, 1 warm-up + 5 measured runs per configuration):
 
-| Input Tokens | Output Tokens | Engine TTFT (ms) | Decode Latency (s) | Decode Throughput (tok/s) | TPOT (ms/tok) | Peak Alloc (GiB) |
+| Input Tokens | Output Tokens | Engine TTFT Mean ± Std (ms) | Decode Latency Mean (s) | Decode Throughput Mean ± Std (tok/s) | TPOT Mean (ms/tok) | Peak Alloc (GiB) |
 |---:|---:|---:|---:|---:|---:|---:|
-| 32 | 32 | 201.20 | 0.538 | 57.59 | 17.37 | 0.95 |
-| 32 | 64 | 200.70 | 1.107 | 56.92 | 17.57 | 0.95 |
-| 128 | 32 | 400.42 | 0.547 | 56.66 | 17.65 | 0.97 |
-| 128 | 64 | 400.30 | 1.101 | 57.21 | 17.48 | 0.97 |
-| 256 | 32 | 803.95 | 0.548 | 56.56 | 17.68 | 1.01 |
-| 256 | 64 | 803.70 | 1.122 | 56.16 | 17.82 | 1.01 |
+| 32 | 32 | 201.27 ± 0.11 | 0.611 | 50.73 ± 0.62 | 19.71 | 0.95 |
+| 32 | 64 | 200.60 ± 0.32 | 1.242 | 50.74 ± 0.20 | 19.71 | 0.95 |
+| 64 | 32 | 201.43 ± 0.13 | 0.635 | 48.85 ± 0.58 | 20.48 | 0.95 |
+| 64 | 64 | 202.14 ± 0.38 | 1.319 | 47.84 ± 1.67 | 20.93 | 0.95 |
+| 128 | 32 | 401.73 ± 0.82 | 0.623 | 49.73 ± 0.60 | 20.11 | 0.97 |
+| 128 | 64 | 401.67 ± 0.63 | 1.334 | 47.26 ± 1.03 | 21.17 | 0.97 |
+| 256 | 32 | 806.89 ± 0.11 | 0.656 | 47.43 ± 2.88 | 21.17 | 1.01 |
+| 256 | 64 | 806.72 ± 0.23 | 1.318 | 47.81 ± 0.69 | 20.92 | 1.01 |
+| 512 | 32 | 1621.67 ± 0.43 | 0.690 | 45.21 ± 3.49 | 22.27 | 1.09 |
+| 512 | 64 | 1621.48 ± 0.49 | 1.441 | 43.98 ± 3.14 | 22.87 | 1.09 |
 
-### Key Findings:
-1. **Prefill Scaling:** Time To First Token scales linearly with prompt length ($200.7\text{ ms}$ at 32 tokens $\to 400.3\text{ ms}$ at 128 tokens $\to 803.7\text{ ms}$ at 256 tokens) under single-batch prefill.
-2. **Decode Throughput Invariance:** Autoregressive decode throughput remains remarkably stable between $56.16\text{ and }57.59\text{ tokens/s}$ across short context lengths, governed predominantly by the GPU memory bandwidth limit for a 0.5B model on a 128-bit bus (~112 GB/s).
-3. **Memory Scaling:** Peak allocated VRAM rose gently from $0.95\text{ GiB}$ to $1.01\text{ GiB}$ as context grew to 256 tokens.
-
----
-
-## 2. Telemetry Overhead Evaluation
-
-Benchmarked with background NVML 10ms sampling active versus disabled (`--telemetry` vs `--no-telemetry`):
-
-| Telemetry Setting | Warm Mean E2E Latency (s) | Mean TTFT (ms) | Mean Decode Throughput (tok/s) | Measured Overhead |
-|:---|---:|---:|---:|---:|
-| **Telemetry Active (10ms NVML)** | 1.330 s | 200.15 ms | 55.78 tok/s | +0.98% Latency |
-| **Telemetry Disabled** | 1.317 s | 199.73 ms | 56.41 tok/s | Baseline (0.0%) |
-
-**Conclusion:** The lightweight daemon thread with monotonic interval sampling adds less than **1%** measurement perturbation, confirming that host-device asynchronous synchronization and isolated stop timers successfully protect metric integrity.
+### Observed Findings (Strictly Grounded in Measurements)
+1. **TTFT Behavior Across Context Lengths:** Engine TTFT was ~`201 ms` for both `32` and `64` input tokens, and increased to `401.7 ms` (128), `806.8 ms` (256), and `1621.6 ms` (512).
+2. **Decode Throughput & Uncertainty:** Mean decode throughput ranged from `50.74 tok/s` (`32/64`, std `0.20`) down to `43.98 tok/s` (`512/64`, std `3.14`). No hardware kernel-level profiling (e.g., Nsight Compute) was executed, so no hardware bottleneck attribution is claimed.
+3. **VRAM Scaling:** PyTorch peak allocated memory grew from `0.95 GiB` (`32` input tokens) to `1.09 GiB` (`512` input tokens), while NVML device peak rose from `1.42 GiB` to `1.58 GiB`.
 
 ---
 
-## 3. Precision & Policy Comparisons (FP16 vs. BF16 vs. Natural EOS)
+## 2. Interleaved Telemetry Overhead (5 Paired Trials)
 
-| Experiment | Precision | Policy | First Inf (s) | Warm E2E (s) | Decode (tok/s) | TPOT (ms) | Peak Alloc (GiB) | NVML Peak (GiB) |
-|:---|:---|:---|---:|---:|---:|---:|---:|---:|
-| **exp_telemetry_on** | float16 | Fixed (64 tok) | 6.969 | 1.330 | 55.78 | 17.93 | 0.94 | 1.42 |
-| **exp_telemetry_off** | float16 | Fixed (64 tok) | 3.813 | 1.317 | 56.41 | 17.73 | 0.94 | N/A |
-| **exp_natural_eos** | float16 | Natural EOS | 6.504 | 1.347 | 54.95 | 18.20 | 0.94 | 1.42 |
-| **exp_bfloat16** | bfloat16 | Fixed (64 tok) | 3.194 | 1.446 | 45.19 | 22.13 | 0.94 | 1.42 |
+Alternating ON/OFF runs (`Qwen/Qwen2.5-0.5B`, `float16`, `max_new_tokens=64`, `experiments/v1/telemetry_interleaved.json`):
+- **Telemetry ON (10 ms NVML):** Mean E2E latency `1.4955 ± 0.0212 s` (`48.67 ± 0.79 tok/s`).
+- **Telemetry OFF:** Mean E2E latency `1.4686 ± 0.0284 s` (`49.72 ± 1.13 tok/s`).
+- **Interpretation:** The observed mean difference (`+1.83%`) is comparable in magnitude to the run-to-run standard deviation (~`1.4–1.9%`).
 
-### Key Findings:
-1. **FP16 vs. BF16 Throughput:** On the Turing TU117 architecture (which lacks native hardware BF16 execution), **FP16 achieved 55.78 tok/s vs. 45.19 tok/s for BF16** (a **19% throughput reduction** for BF16 due to software emulation/conversion). This empirically validates the architectural audit warning against BF16 on Turing.
-2. **Cold vs. Warm Latency:** Cold inference latency is $3.8\text{ to }6.9\text{ s}$, while warm inference latency stabilizes to $1.31\text{ to }1.33\text{ s}$, demonstrating the necessity of discarding cold-start passes during benchmarking.
+---
+
+## 3. Workload-Specific FP16 vs. BF16 Observation (v1.0 Baseline)
+
+In the earlier single-prompt comparison (`Qwen/Qwen2.5-0.5B`, `9` input tokens, `64` output tokens, `results/experiments/`):
+- **float16:** Mean decode throughput `55.78 tok/s`, TTFT `200.15 ms`, PyTorch peak allocated `0.94 GiB`.
+- **bfloat16:** Mean decode throughput `45.19 tok/s`, TTFT `51.42 ms`, PyTorch peak allocated `0.94 GiB`.
+- *Note:* These values reflect workload-specific observed performance on this environment (`PyTorch 2.15.0+cu132`, `GTX 1650 Max-Q`). Root-cause attribution of kernel dispatch differences (including the lower bfloat16 TTFT vs. lower decode throughput) requires GPU kernel profiling and is not assumed here.
+
+*(Additional v2.0 offline batching, concurrency, open-loop serving, and telemetry timeline results will be appended in Section 4 after Phase 10 execution.)*

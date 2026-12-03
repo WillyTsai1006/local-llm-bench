@@ -24,12 +24,14 @@ class SystemInfo(BaseModel):
     vram_total_gib: float | None = None
     cpu_model: str | None = None
     host_ram_gib: float | None = None
+    dependency_versions: dict[str, str] = Field(default_factory=dict)
 
 
 class SingleRunMetric(BaseModel):
     run_index: int
     is_warmup: bool = False
     is_cold: bool = False
+    batch_size: int = 1
     prompt_tokens: int
     generated_tokens: int
     e2e_latency_s: float
@@ -66,6 +68,9 @@ class ExperimentMetadata(BaseModel):
     git_commit: str | None = None
     command: str | None = None
     tool_version: str = "1.0.0"
+    resolved_model_revision: str | None = None
+    resolved_tokenizer_revision: str | None = None
+    max_position_embeddings: int | None = None
 
 
 class BenchmarkResultV1(BaseModel):
