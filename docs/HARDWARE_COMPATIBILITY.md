@@ -2,88 +2,128 @@
 
 ## 1. Local Host Hardware Profile (Verified)
 - **GPU:** NVIDIA GeForce GTX 1650 with Max-Q Design (Turing TU117)
-- **Compute Capability:** `7.5` (`sm_75`) — **No Tensor Cores on TU117**; FP16 supported on standard CUDA cores (`gemv2T` for `M=1`, whereas cuBLAS 13.4 `M >= 2` dispatches slow `volta_*_s884gemm_fp16_64x64` kernels — see [docs/FINAL_AUDIT.md](FINAL_AUDIT.md)).
+- **Compute Capability:** `7.5` (`sm_75`) — **No Tensor Cores on TU117**; FP16 `M=1` uses native CUDA-core `gemv2T`, whereas cuBLAS `M >= 2` FP16 dispatches slow `volta_*_s884gemm_fp16_64x64` kernels (see [docs/FINAL_AUDIT.md](FINAL_AUDIT.md)).
 - **Total VRAM:** `4096 MiB` (`4.00 GiB`), `35 W` Max-Q TDP.
-- **Driver / CUDA / Python:** Driver `615.78.08`, PyTorch `2.15.0+cu132`, Python `3.15.2` (`.venv`).
+- **CPU / Host RAM:** Intel Core i7-10750H @ 2.60GHz, `7.56 GiB` Host RAM (detected via `/proc/meminfo`).
+- **Driver / Toolchains:** NVIDIA Driver `620.73.04` (updated from `615.78.08` during session), Fedora GCC `16.2.1`, CMake `4.3.0`, Python `3.15.2` (`.venv`) and Python `3.12.15` (`~/.local/bin/python3.12`).
 
 ---
 
-## 2. Backend Validation & Compatibility Matrix
+## 2. Backend Validation Matrix
 
-| Backend | Implementation Status | Test Status | Local Hardware Status | Exact Blockers |
-| :--- | :--- | :--- | :--- | :--- |
-| **`transformers`** (`5.24.0`) | Implemented (`TransformersBackend`, `OpenAIServingAdapter`) | Unit-tested + Hardware-validated | **Hardware-validated** on GTX 1650 Max-Q | None for models `<= 1.5B` FP16; `M >= 2` FP16 hits slow cuBLAS `s884` path on TU117. |
-| **`llamacpp`** | Implemented (`LlamaCppBackend`, `LlamaCppServingAdapter`) | Unit-tested (mocked) + Protocol-tested | **Blocked locally** | `llama-cpp-python`, `llama-server`, and `.gguf` weights absent locally; `.venv` preserved without unapproved builds/downloads. |
-| **`vllm`** | Implemented (`VLLMBackend`, `VLLMServingAdapter`) | Unit-tested (compatibility checks) + Protocol-tested | **Blocked locally** | Python `3.15.2` (upstream wheels target `3.9–3.12`), `4.00 GiB` VRAM headroom, TU117 lacking Tensor Cores, `vllm` not installed. |
+| Backend | Implemented | Unit / Protocol Tested | Hardware-Validated (GTX 1650 Max-Q) | Notes & Exact Status |
+| :--- | :---: | :---: | :---: | :--- |
+| **`transformers`** (`5.24.0`) | Yes | Yes | **Yes** (Offline + Serving) | Parity (`batch=1,2`), 3-architecture cross-model comparison, and live SSE serving verified. |
+| **`llamacpp`** (`0.4.9+cu132`) | Yes | Yes | **Yes** (CPU + CUDA + `llama_cpp.server`) | Validated in isolated Python 3.12 venv `.validation_envs/llamacpp` with CUDA 13.2 user-space runtime (`libggml-cuda.so`), `Q4_K_M` CPU/CUDA, `FP16` CUDA, and `llama_cpp.server` SSE serving. |
+| **`vllm`** | Yes | Yes (compat + adapter) | **Blocked locally** | Blocked by 4.00 GiB VRAM, TU117 lacking Tensor Cores, and `.venv` Python `3.15.2`; external RTX 5060 procedure below. |
 
 ---
 
-## 3. llama.cpp Installation & Validation Procedure (Task 3)
+## 3. Validated `llama.cpp` Isolated Setup (Fedora + GTX 1650 Max-Q)
 
-No unapproved builds or GGUF downloads were executed. To validate `LlamaCppBackend` in an isolated environment without touching `.venv`:
+Source compilation on Fedora with `g++ 16.2.1` + `nvcc 13.2.86` fails inside `cudafe++` parsing `/usr/include/c++/16/type_traits` (`__type_identity` error). The verified working user-space setup uses Python `3.12.15`, user-space CUDA `13.2` runtime libraries, and the prebuilt **`llama_cpp_python-0.4.9+cu132-cp312-cp312-linux_x86_64.whl`** (`230.9 MiB` from `JamePeng/llama-cpp-python` tag `v0.4.9-cu132-linux-20261130`):
 
-- **Estimated Downloads & Build Prerequisites:**
-  - `llama-cpp-python` source/wheel build (`>= 0.2.90`, ~50–100 MiB wheel/source + CUDA toolkit `nvcc` if compiling CUDA).
-  - Small compatible GGUF model: e.g., `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (`qwen2.5-0.5b-instruct-q4_k_m.gguf`, **~400–490 MiB** download; fits comfortably within `4.00 GiB` VRAM).
-- **Exact Isolated Validation Commands (Run outside `.venv` after approval):**
 ```bash
-# 1. Create isolated Python 3.12 environment (available at ~/.local/bin/python3.12)
-~/.local/bin/python3.12 -m venv /tmp/venv-llamacpp
-/tmp/venv-llamacpp/bin/pip install --upgrade pip
+~/.local/bin/python3.12 -m venv .validation_envs/llamacpp
+.validation_envs/llamacpp/bin/pip install "nvidia-cuda-runtime==13.2.86" "nvidia-cublas==13.4.1.3"
+.validation_envs/llamacpp/bin/pip install \
+  "https://github.com/JamePeng/llama-cpp-python/releases/download/v0.4.9-cu132-linux-20261130/llama_cpp_python-0.4.9%2Bcu132-cp312-cp312-linux_x86_64.whl" \
+  uvicorn fastapi pydantic-settings sse-starlette "starlette-context<0.4" diskcache jinja2 pytest
+.validation_envs/llamacpp/bin/pip install -e .
 
-# 2. Install llama-cpp-python (CPU-only or CUDA if nvcc/cuda-devel is installed)
-# CPU build:
-/tmp/venv-llamacpp/bin/pip install llama-cpp-python
-# OR CUDA build (requires nvcc):
-# CMAKE_ARGS="-DGGML_CUDA=on" /tmp/venv-llamacpp/bin/pip install --no-cache-dir llama-cpp-python
-
-# 3. Install local-llm-bench into isolated env
-/tmp/venv-llamacpp/bin/pip install --no-deps -e .
-
-# 4. Verify runtime capability (checks llama_supports_gpu_offload())
-/tmp/venv-llamacpp/bin/llm-bench backends
-
-# 5. Run real CPU and CUDA-offloaded offline benchmarks
-/tmp/venv-llamacpp/bin/llm-bench run --backend llamacpp --device cpu --model /path/to/qwen2.5-0.5b-instruct-q4_k_m.gguf --runs 5
-/tmp/venv-llamacpp/bin/llm-bench run --backend llamacpp --device cuda --model /path/to/qwen2.5-0.5b-instruct-q4_k_m.gguf --runs 5
+CUDA_LIB="$PWD/.validation_envs/llamacpp/lib/python3.12/site-packages/nvidia/cu13/lib"
+LLAMA_LIB="$PWD/.validation_envs/llamacpp/lib/python3.12/site-packages/llama_cpp/lib"
+export LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB:${LD_LIBRARY_PATH:-}"
 ```
 
 ---
 
-## 4. vLLM Candidate Environment Evaluation & Validation Plan (Task 4)
+## 4. Version-Pinned vLLM External Validation Procedure (RTX 5060 Laptop GPU)
 
-### Environment A: Fedora + NVIDIA GTX 1650 Max-Q (`4 GiB` VRAM, TU117 SM 7.5)
-- **Python Compatibility:** Host `.venv` is Python `3.15.2` (upstream vLLM `0.6.x–0.8.x` prebuilt wheels support Python `3.9–3.12`, though Python `3.12` exists at `~/.local/bin/python3.12`).
-- **CUDA & Architecture:** CUDA `13.2` runtime (`Driver 615.78.08`); TU117 `sm_75` has **no Tensor Cores**, meaning FlashAttention-2 (`sm_80+`) is unsupported and XFormers/FlashInfer fallbacks are required.
-- **VRAM Headroom:** Total physical VRAM is `4.00 GiB` (~`3.64 GiB` free with desktop session). Even with `--enforce-eager --gpu-memory-utilization 0.65 --max-model-len 512`, PagedAttention KV-cache blocks + runtime buffers leave minimal concurrency capacity.
-- **Conclusion:** **Blocked locally** for practical multi-request vLLM validation without unapproved downloads and isolated source/wheel installs.
+### 4.1. Candidate Environment Comparison
+- **Local Fedora GTX 1650 Max-Q (`4 GiB`, TU117 `sm_75`):** Unsuitable for real `vLLM` validation due to `4.00 GiB` VRAM ceiling, lack of Tensor Cores (no FlashAttention-2), and Python `3.15.2` in `.venv`.
+- **Target External Environment — NVIDIA RTX 5060 Laptop GPU (`8 GiB` VRAM, Blackwell `sm_120`) under WSL2 (Ubuntu 24.04) or Linux:**
+  - **NVIDIA Driver:** Minimum `>= 570.x` (`575+` recommended for Blackwell `sm_120`).
+  - **CUDA & PyTorch:** **CUDA `12.8`** (`cu128` wheels) + **PyTorch `>= 2.7.0`** (`cu128` index) — earlier CUDA 12.1/12.4 wheels lack `sm_120` SASS kernels and fail with `no kernel image is available for execution on the device`.
+  - **Python:** **`3.12`** (e.g., `3.12.x`).
+  - **vLLM Version:** **`vllm>=0.8.5`** (with `TORCH_CUDA_ARCH_LIST="12.0"` set if building FlashInfer/JIT kernels).
+  - **Attention Backend:** FlashInfer / FlashAttention-2 / SDPA on `sm_120` Tensor Cores.
+  - **Required Disk Space:** **`~15–20 GiB`** free (`~6–8 GiB` for CUDA 12.8 PyTorch + vLLM + FlashInfer wheels/cache, `~2–5 GiB` for small test models and KV/JIT caches).
 
-### Environment B: Alternative NVIDIA RTX 5060 Laptop GPU (`8 GiB` VRAM, Blackwell `sm_120`, WSL2 / Linux)
-- **Python Compatibility:** Python `3.11` or `3.12` (recommended `uv venv --python 3.12`).
-- **CUDA & PyTorch Compatibility:** Blackwell `sm_120` requires **CUDA 12.8+** and **PyTorch >= 2.7 (cu128)** with **vLLM >= 0.8.x** (earlier CUDA 12.1/12.4 vLLM wheels lack `sm_120` SASS kernels).
-- **Attention Backend:** FlashAttention-2 / FlashInfer / SDPA supported on `sm_120` Tensor Cores.
-- **VRAM Headroom (`8 GiB`):** Comfortably runs `0.5B`–`3B` FP16/BF16 or `7B` AWQ/GPTQ (`~4.5–5.5 GiB`) with continuous batching enabled (`--gpu-memory-utilization 0.85`).
-- **Exact External Validation Procedure:**
+### 4.2. Step-by-Step External Validation Commands (RTX 5060 WSL2 / Linux)
+
 ```bash
-# 1. Create isolated Python 3.12 environment on Linux or WSL2 (Ubuntu 22.04/24.04)
-uv venv /tmp/venv-vllm --python 3.12
-source /tmp/venv-vllm/bin/activate
+# 1. Hardware & disk check (verify >= 20 GiB free, Driver >= 570, RTX 5060 8 GiB)
+nvidia-smi
+df -h .
 
-# 2. Install vLLM (CUDA 12.8+ Blackwell-compatible release) and local-llm-bench
-uv pip install "vllm>=0.8.0"
-pip install --no-deps -e .
+# 2. Create isolated Python 3.12 environment
+uv venv ~/venvs/llm-bench-vllm --python 3.12
+source ~/venvs/llm-bench-vllm/bin/activate
 
-# 3. Verify backend discovery
+# 3. Install pinned PyTorch cu128 + vLLM + local-llm-bench (with base deps)
+uv pip install "torch>=2.7.0" --index-url https://download.pytorch.org/whl/cu128
+uv pip install "vllm>=0.8.5" --extra-index-url https://download.pytorch.org/whl/cu128
+pip install -e ".[dev]"
+
+# 4. Pre-download reference model (~1.0 GiB) & verify backend discovery
+export TORCH_CUDA_ARCH_LIST="12.0"
+hf download Qwen/Qwen2.5-0.5B-Instruct
+llm-bench system
 llm-bench backends
 
-# 4. Offline validation
-llm-bench run --backend vllm --model Qwen/Qwen2.5-0.5B --precision float16 --runs 5 --output results/vllm_offline.json
+# 5. Offline vLLM validation (5 measured runs)
+llm-bench run \
+  --backend vllm \
+  --model Qwen/Qwen2.5-0.5B-Instruct \
+  --precision float16 \
+  --prompt-tokens 64 \
+  --max-new-tokens 64 \
+  --runs 5 \
+  --warmup-runs 1 \
+  --output results/vllm_rtx5060_offline.json
 
-# 5. Launch vLLM OpenAI-compatible serving endpoint
-vllm serve Qwen/Qwen2.5-0.5B --dtype float16 --gpu-memory-utilization 0.85 --max-model-len 2048 --port 8000
+# 6. Launch vLLM OpenAI-compatible HTTP server (8 GiB VRAM safe budget)
+vllm serve Qwen/Qwen2.5-0.5B-Instruct \
+  --dtype float16 \
+  --gpu-memory-utilization 0.80 \
+  --max-model-len 2048 \
+  --host 127.0.0.1 \
+  --port 8000 &
+VLLM_PID=$!
+# Wait for /health, then run closed-loop & open-loop serving benchmarks
+llm-bench serve-bench \
+  --endpoint http://127.0.0.1:8000 \
+  --backend vllm \
+  --model Qwen/Qwen2.5-0.5B-Instruct \
+  --mode closed-loop \
+  --concurrency 8 \
+  --num-requests 100 \
+  --prompt-tokens 32 \
+  --max-new-tokens 32 \
+  --output results/vllm_rtx5060_c8.json
 
-# 6. Run closed-loop and open-loop serving validation against vLLM
-llm-bench serve-bench --endpoint http://127.0.0.1:8000 --backend vllm --model Qwen/Qwen2.5-0.5B --mode closed-loop --concurrency 8 --num-requests 100 --output results/vllm_c8.json
-llm-bench serve-bench --endpoint http://127.0.0.1:8000 --backend vllm --model Qwen/Qwen2.5-0.5B --mode open-loop --arrival-rate 10.0 --arrival-pattern poisson --num-requests 100 --output results/vllm_open_r10.json
+llm-bench serve-bench \
+  --endpoint http://127.0.0.1:8000 \
+  --backend vllm \
+  --model Qwen/Qwen2.5-0.5B-Instruct \
+  --mode open-loop \
+  --arrival-rate 15.0 \
+  --arrival-pattern poisson \
+  --max-pending 64 \
+  --num-requests 100 \
+  --prompt-tokens 32 \
+  --max-new-tokens 32 \
+  --output results/vllm_rtx5060_open_r15.json
+
+kill $VLLM_PID
+
+# 7. Run vLLM integration tests
+pytest -v -m vllm tests/test_backends.py
 ```
-- **Expected Validation Criteria:** `backends` reports `vllm` `installed=Yes`, `hardware_compatible=Yes`; `serve-bench` achieves `100/100` `success_rate == 1.0`, `token_count_source == "usage"`, and aggregate `tok/s` scaling above `concurrency=1` due to continuous batching.
+
+### 4.3. Acceptance Criteria for RTX 5060 Validation
+1. `llm-bench backends` reports `vllm`: `installed=Yes`, `hardware_compatible=Yes`, `execution_modes=offline, serving`.
+2. `llm-bench run --backend vllm` completes 5 measured runs with `generated_tokens == 64` and zero CUDA kernel errors.
+3. `llm-bench serve-bench` at `concurrency=8`, `num_requests=100` achieves `success_rate == 1.0`, `token_count_source == "usage"`, and aggregate output throughput higher than `concurrency=1` (confirming continuous batching).
+4. `pytest -v -m vllm tests/test_backends.py` passes without skipping.

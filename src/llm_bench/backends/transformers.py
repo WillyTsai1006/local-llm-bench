@@ -1,8 +1,19 @@
+from __future__ import annotations
+
 import time
 from typing import Any
-import torch
-import transformers
-from transformers import AutoModelForCausalLM, AutoTokenizer
+
+try:
+    import torch
+    import transformers
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    ML_AVAILABLE = True
+except ImportError:
+    torch = None  # type: ignore[assignment]
+    transformers = None  # type: ignore[assignment]
+    AutoModelForCausalLM = None  # type: ignore[assignment]
+    AutoTokenizer = None  # type: ignore[assignment]
+    ML_AVAILABLE = False
 
 from llm_bench.backends.base import (
     BackendCapabilities,
@@ -19,14 +30,27 @@ class TransformersBackend(BaseInferenceBackend):
     def __init__(self):
         self.model = None
         self.tokenizer = None
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.device = "cuda" if (ML_AVAILABLE and torch is not None and torch.cuda.is_available()) else "cpu"
         self.model_name = ""
-        self.precision_dtype = torch.float16
+        self.precision_dtype = torch.float16 if (ML_AVAILABLE and torch is not None) else None
         self.resolved_model_revision: str | None = None
         self.resolved_tokenizer_revision: str | None = None
         self.max_position_embeddings: int | None = None
 
     def capabilities(self) -> BackendCapabilities:
+        if not ML_AVAILABLE or torch is None or transformers is None:
+            return BackendCapabilities(
+                name="transformers",
+                version=None,
+                installed=False,
+                hardware_compatible=True,
+                execution_modes=["offline"],
+                supported_precisions=["float16", "bfloat16", "float32"],
+                supports_quantization=[],
+                supports_cuda=False,
+                supports_cpu=False,
+                unavailable_features={"offline": "Optional extra '[ml]' (torch, transformers) is not installed."},
+            )
         cuda_ok = torch.cuda.is_available()
         unavailable: dict[str, str] = {
             "continuous_batching": "Native Hugging Face Transformers loop uses static batching only.",
@@ -52,6 +76,8 @@ class TransformersBackend(BaseInferenceBackend):
         )
 
     def load_model(self, config: BenchmarkConfig) -> float:
+        if not ML_AVAILABLE or torch is None or AutoModelForCausalLM is None or AutoTokenizer is None:
+            raise RuntimeError("TransformersBackend requires optional '[ml]' dependencies (torch, transformers).")
         self.model_name = config.model
         self.device = config.device
 

@@ -1,10 +1,17 @@
+from __future__ import annotations
+
 import importlib.metadata
 import platform
 import threading
 import time
 from typing import Any
 
-import torch
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    torch = None  # type: ignore[assignment]
+    TORCH_AVAILABLE = False
 
 try:
     from pynvml import (
@@ -69,7 +76,7 @@ def get_system_info() -> dict[str, Any]:
             except Exception:
                 pass
 
-    if torch.cuda.is_available():
+    if TORCH_AVAILABLE and torch is not None and torch.cuda.is_available():
         try:
             cap = torch.cuda.get_device_capability(0)
             cuda_compute_capability = f"{cap[0]}.{cap[1]}"
@@ -101,9 +108,9 @@ def get_system_info() -> dict[str, Any]:
 
     return {
         "python_version": platform.python_version(),
-        "torch_version": torch.__version__,
-        "cuda_available": torch.cuda.is_available(),
-        "cuda_runtime": torch.version.cuda if hasattr(torch.version, "cuda") else None,
+        "torch_version": torch.__version__ if (TORCH_AVAILABLE and torch is not None) else None,
+        "cuda_available": bool(torch.cuda.is_available()) if (TORCH_AVAILABLE and torch is not None) else bool(gpu_name),
+        "cuda_runtime": torch.version.cuda if (TORCH_AVAILABLE and torch is not None and hasattr(torch.version, "cuda")) else None,
         "driver_version": driver_version,
         "gpu_name": gpu_name,
         "gpu_compute_capability": cuda_compute_capability,

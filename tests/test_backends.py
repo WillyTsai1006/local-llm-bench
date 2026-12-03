@@ -29,7 +29,7 @@ def test_registry_lists_all_backends():
     assert "vllm" in names
 
     caps = {c.name: c for c in reg.detect_all()}
-    assert caps["transformers"].installed is True
+    assert isinstance(caps["transformers"].installed, bool)
     assert "offline" in caps["transformers"].execution_modes
     assert "vllm" in caps
     assert "llamacpp" in caps
@@ -132,9 +132,47 @@ def test_serving_adapters_payloads():
 
 @pytest.mark.llamacpp
 def test_llamacpp_real_execution():
+    import os
     pkg = _detect_llamacpp_package()
     if pkg is None:
-        pytest.skip("BLOCKED: llama-cpp-python is not installed in .venv and no local GGUF model is present.")
+        pytest.skip("BLOCKED: llama-cpp-python is not installed in this environment.")
+    gguf_path = os.environ.get("LLM_BENCH_GGUF_MODEL", ".validation_envs/models/qwen2.5-0.5b-instruct-q4_k_m.gguf")
+    if not Path(gguf_path).exists():
+        pytest.skip(f"BLOCKED: GGUF model not found at {gguf_path}. Set LLM_BENCH_GGUF_MODEL to validate.")
+
+    backend = LlamaCppBackend()
+    # 1. CPU inference check
+    cpu_cfg = BenchmarkConfig(model=gguf_path, backend="llamacpp", device="cpu", n_ctx=512, n_gpu_layers=0)
+    cpu_load = backend.load_model(cpu_cfg)
+    assert cpu_load > 0.0
+    cpu_out = backend.generate(
+        prompt="Explain Linux virtual memory:",
+        max_new_tokens=8,
+        ignore_eos=True,
+        fixed_prompt_tokens=16,
+        enable_telemetry=False,
+    )
+    assert cpu_out.prompt_tokens == 16
+    assert cpu_out.generated_tokens == 8
+    backend.shutdown()
+
+    # 2. CUDA offload check
+    cuda_cfg = BenchmarkConfig(model=gguf_path, backend="llamacpp", device="cuda", n_ctx=512, n_gpu_layers=-1)
+    cuda_load = backend.load_model(cuda_cfg)
+    assert cuda_load > 0.0
+    assert pkg.llama_supports_gpu_offload() is True
+    cuda_out = backend.generate(
+        prompt="Explain Linux virtual memory:",
+        max_new_tokens=16,
+        ignore_eos=True,
+        fixed_prompt_tokens=32,
+        enable_telemetry=True,
+    )
+    assert cuda_out.prompt_tokens == 32
+    assert cuda_out.generated_tokens == 16
+    assert cuda_out.decode_throughput_tok_s is not None and cuda_out.decode_throughput_tok_s > 0
+    assert cuda_out.nvml_peak_used_gib is not None and cuda_out.nvml_peak_used_gib > 0
+    backend.shutdown()
 
 
 @pytest.mark.vllm

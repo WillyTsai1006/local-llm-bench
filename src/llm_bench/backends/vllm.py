@@ -1,10 +1,17 @@
+from __future__ import annotations
+
 import importlib
 import importlib.util
 import sys
 import time
 from typing import Any
 
-import torch
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    torch = None  # type: ignore[assignment]
+    TORCH_AVAILABLE = False
 
 from llm_bench.backends.base import (
     BackendCapabilities,
@@ -34,8 +41,8 @@ def check_vllm_hardware_compatibility() -> tuple[bool, list[str]]:
             f"Local Python is {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}; "
             "upstream prebuilt vLLM wheels typically target Python 3.9-3.12."
         )
-    if not torch.cuda.is_available():
-        reasons.append("CUDA is not available; vLLM requires an NVIDIA CUDA GPU for GPU serving.")
+    if not TORCH_AVAILABLE or torch is None or not torch.cuda.is_available():
+        reasons.append("CUDA PyTorch runtime is not available; vLLM requires PyTorch with CUDA on an NVIDIA GPU.")
     else:
         cap = torch.cuda.get_device_capability(0)
         vram_gib = torch.cuda.get_device_properties(0).total_memory / (1024**3)
@@ -86,7 +93,7 @@ class VLLMBackend(BaseInferenceBackend):
             execution_modes=["serving"] if not installed else ["offline", "serving"],
             supported_precisions=["float16", "bfloat16", "float32"],
             supports_quantization=["awq", "gptq", "fp8", "bitsandbytes"],
-            supports_cuda=torch.cuda.is_available() and hw_ok,
+            supports_cuda=(TORCH_AVAILABLE and torch is not None and torch.cuda.is_available() and hw_ok),
             supports_cpu=False,
             supports_static_batching=True,
             supports_dynamic_batching=True,
@@ -155,7 +162,7 @@ class VLLMBackend(BaseInferenceBackend):
             seed=seed,
         )
 
-        monitor = NvmlMemoryMonitor(interval=telemetry_interval) if (enable_telemetry and torch.cuda.is_available()) else None
+        monitor = NvmlMemoryMonitor(interval=telemetry_interval) if (enable_telemetry and TORCH_AVAILABLE and torch is not None and torch.cuda.is_available()) else None
         if monitor:
             monitor.start()
 
@@ -196,7 +203,7 @@ class VLLMBackend(BaseInferenceBackend):
 
     def shutdown(self) -> None:
         self.llm = None
-        if torch.cuda.is_available():
+        if TORCH_AVAILABLE and torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
 
 

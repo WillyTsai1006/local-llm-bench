@@ -6,7 +6,12 @@ import time
 from typing import Any
 
 import h11
-import torch
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    torch = None  # type: ignore[assignment]
+    TORCH_AVAILABLE = False
 
 from llm_bench.backends.transformers import TransformersBackend
 from llm_bench.config import BenchmarkConfig
@@ -53,7 +58,7 @@ class LocalOpenAIServer:
             cfg = BenchmarkConfig(
                 model=self.model_name,
                 precision=self.precision,  # type: ignore
-                device="cuda" if torch.cuda.is_available() else "cpu",
+                device="cuda" if (TORCH_AVAILABLE and torch is not None and torch.cuda.is_available()) else "cpu",
                 local_files_only=True,
                 enable_telemetry=False,
             )

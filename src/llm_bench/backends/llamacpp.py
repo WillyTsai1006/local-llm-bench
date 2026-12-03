@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import importlib
 import importlib.util
 import re
@@ -6,7 +8,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-import torch
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    torch = None  # type: ignore[assignment]
+    TORCH_AVAILABLE = False
 
 from llm_bench.backends.base import (
     BackendCapabilities,
@@ -14,7 +21,7 @@ from llm_bench.backends.base import (
     BaseServingAdapter,
     GenerationOutput,
 )
-from llm_bench.gpu import NvmlMemoryMonitor
+from llm_bench.gpu import NVML_AVAILABLE, NvmlMemoryMonitor
 from llm_bench.metrics import calculate_throughput, calculate_tpot
 
 
@@ -54,13 +61,21 @@ class LlamaCppBackend(BaseInferenceBackend):
         version = getattr(pkg, "__version__", None) if pkg else None
 
         gpu_offload = False
+        cuda_plugin_present = False
         if pkg is not None:
+            pkg_file = getattr(pkg, "__file__", None)
+            if pkg_file:
+                lib_dir = Path(pkg_file).parent / "lib"
+                cuda_plugin_present = any(lib_dir.glob("libggml-cuda*.so"))
             fn = getattr(pkg, "llama_supports_gpu_offload", None)
             if callable(fn):
                 try:
                     gpu_offload = bool(fn())
                 except Exception:
                     gpu_offload = False
+            if not gpu_offload and cuda_plugin_present:
+                # Plugin-based GGML (0.4.x) loads libggml-cuda.so lazily on Llama() init
+                gpu_offload = True
 
         modes: list[str] = []
         if installed:
@@ -116,10 +131,6 @@ class LlamaCppBackend(BaseInferenceBackend):
         self.n_gpu_layers = getattr(config, "n_gpu_layers", -1)
         if getattr(config, "device", "cuda") == "cpu":
             self.n_gpu_layers = 0
-        elif self.n_gpu_layers != 0:
-            fn = getattr(pkg, "llama_supports_gpu_offload", None)
-            if callable(fn) and not fn():
-                raise RuntimeError("CUDA requested for llama.cpp, but llama_supports_gpu_offload() is False.")
 
         self.quantization = infer_gguf_quantization(model_path)
         self.max_position_embeddings = self.n_ctx
@@ -133,6 +144,12 @@ class LlamaCppBackend(BaseInferenceBackend):
             verbose=False,
         )
         end = time.perf_counter()
+
+        if self.n_gpu_layers != 0:
+            fn = getattr(pkg, "llama_supports_gpu_offload", None)
+            if callable(fn) and not fn():
+                self.llm = None
+                raise RuntimeError("CUDA requested for llama.cpp, but llama_supports_gpu_offload() is False after model load.")
         return end - start
 
     def generate(
@@ -154,15 +171,16 @@ class LlamaCppBackend(BaseInferenceBackend):
             raise ValueError("LlamaCppBackend offline generate() currently supports batch_size=1 only.")
 
         if fixed_prompt_tokens is not None and fixed_prompt_tokens > 0:
-            # Build deterministic prompt with target token count using llama tokenizer
-            toks = [self.llm.token_bos()] + [100] * max(fixed_prompt_tokens - 1, 0)
-            prompt_tokens_ids = toks[:fixed_prompt_tokens]
+            bos = self.llm.token_bos()
+            fill = 100 if 100 != self.llm.token_eos() else 101
+            prompt_tokens_ids = [bos] + [fill] * max(fixed_prompt_tokens - 1, 0)
+            prompt_tokens_ids = prompt_tokens_ids[:fixed_prompt_tokens]
             prompt_len = len(prompt_tokens_ids)
-            prompt_text = self.llm.detokenize(prompt_tokens_ids).decode("utf-8", errors="replace")
+            prompt_input: Any = prompt_tokens_ids
         else:
             prompt_tokens_ids = self.llm.tokenize(prompt.encode("utf-8"))
             prompt_len = len(prompt_tokens_ids)
-            prompt_text = prompt
+            prompt_input = prompt
 
         if prompt_len + max_new_tokens > self.n_ctx:
             raise ValueError(
@@ -184,7 +202,9 @@ class LlamaCppBackend(BaseInferenceBackend):
                 tpot_ms=None,
             )
 
-        is_cuda = self.n_gpu_layers != 0 and torch.cuda.is_available()
+        is_cuda = self.n_gpu_layers != 0 and (
+            (TORCH_AVAILABLE and torch is not None and torch.cuda.is_available()) or NVML_AVAILABLE
+        )
         monitor = NvmlMemoryMonitor(interval=telemetry_interval) if (enable_telemetry and is_cuda) else None
         if monitor:
             monitor.start()
@@ -197,7 +217,7 @@ class LlamaCppBackend(BaseInferenceBackend):
         try:
             start = time.perf_counter()
             stream = self.llm.create_completion(
-                prompt_text,
+                prompt_input,
                 max_tokens=max_new_tokens,
                 temperature=temperature,
                 top_p=top_p,
@@ -206,11 +226,14 @@ class LlamaCppBackend(BaseInferenceBackend):
             )
             for chunk in stream:
                 now = time.perf_counter()
-                if first_token_time is None:
-                    first_token_time = now
                 choices = chunk.get("choices", [])
                 if choices:
-                    gen_chunks.append(choices[0].get("text", ""))
+                    c0 = choices[0]
+                    txt = c0.get("text", "")
+                    if c0.get("finish_reason") is None or txt:
+                        if first_token_time is None:
+                            first_token_time = now
+                        gen_chunks.append(txt)
             end = time.perf_counter()
         finally:
             if monitor:
@@ -219,7 +242,8 @@ class LlamaCppBackend(BaseInferenceBackend):
 
         full_text = "".join(gen_chunks)
         out_ids = list(self.llm.tokenize(full_text.encode("utf-8"), add_bos=False))
-        n_gen = len(out_ids) if out_ids else len(gen_chunks)
+        # create_completion(stream=True) yields 1 chunk per generated token; avoid re-tokenization merge undercounts
+        n_gen = len(gen_chunks) if gen_chunks else len(out_ids)
 
         e2e_latency_s = end - start
         ttft_s = (first_token_time - start) if first_token_time is not None else None

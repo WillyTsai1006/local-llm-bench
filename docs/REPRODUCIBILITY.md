@@ -1,79 +1,40 @@
 # Reproducibility Guide
 
-This guide documents how to reproduce every v1.0 and v2.0 verification check and benchmark experiment in `local-llm-bench`.
+## 1. Verified Environments
+- **Primary Environment (`.venv`):** Fedora Linux, Python `3.15.2`, PyTorch `2.15.0+cu132`, Transformers `5.24.0`, Driver `620.73.04`, GTX 1650 Max-Q (`4096 MiB` VRAM, `sm_75`).
+- **Isolated `llama.cpp` Environment (`.validation_envs/llamacpp`):** Python `3.12.15`, `llama-cpp-python==0.4.9+cu132`, `nvidia-cuda-runtime==13.2.86`, `nvidia-cublas==13.4.1.3`.
+- **Clean Base Package Check (`.validation_envs/clean_pkg`):** Python `3.12.15`, `local_llm_bench-2.0.0-py3-none-any.whl` + PyPI base dependencies only.
 
----
+## 2. Cached Models & Revisions
+- `Qwen/Qwen2.5-0.5B`: `060db6499f32faf8b98477b0a26969ef7d8b9987`
+- `Qwen/Qwen2.5-0.5B-Instruct`: `7ae557604adf67be50417f59c2c2f167def9a775`
+- `HuggingFaceTB/SmolLM2-360M`: `f8027fd0eaeea54caa13c31d31b9fdc459c38b49`
+- `EleutherAI/pythia-410m`: `9879c9b5f8bea9051dcb0e68dff21493d67e9d4f`
+- `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (`qwen2.5-0.5b-instruct-q4_k_m.gguf` `469 MiB`, `qwen2.5-0.5b-instruct-fp16.gguf` `1.2 GiB`): SHA `9217f5db79a2`
 
-## 1. Reference Software & Hardware Environment
+## 3. Exact Reproduction Commands
 
-- **OS:** Fedora Linux (x86_64)
-- **GPU:** NVIDIA GeForce GTX 1650 with Max-Q Design (`4096 MiB` VRAM, compute capability `7.5`, no Tensor Cores)
-- **NVIDIA Driver:** `615.78.08`
-- **Python:** `3.15.2` (`.venv`)
-- **Pinned Key Packages (verified via `pip list`):**
-  - `torch==2.15.0` (with CUDA 13.2 runtime)
-  - `transformers==5.24.0`
-  - `tokenizers==0.23.3`
-  - `pydantic==2.14.4`
-  - `nvidia-ml-py==13.615.71`
-  - `typer==0.29.2`, `rich==15.0.0`, `PyYAML==6.0.4`
-  - `httpx2==2.16.2`, `h11==0.16.0`, `numpy==2.5.5`, `pytest==9.2.0`
-
----
-
-## 2. Offline Cache & Installation
-
-To run offline without Hugging Face Hub network calls, ensure `Qwen/Qwen2.5-0.5B` is cached in `~/.cache/huggingface/hub/` and pass `--local-files-only` (default `True` on `llm-bench run` and `sweep`):
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[ml,dev]"
-```
-
----
-
-## 3. Exact Experiment Reproduction Commands
-
-### System & Backend Inspection
-```bash
-.venv/bin/python src/llm_bench/cli.py system
-.venv/bin/python src/llm_bench/cli.py backends
-```
-
-### Automated Test Suite
+### Test Suites & Package Checks
 ```bash
 .venv/bin/pytest -v tests/
 .venv/bin/python -m pip check
+CUDA_LIB="$PWD/.validation_envs/llamacpp/lib/python3.12/site-packages/nvidia/cu13/lib"
+LLAMA_LIB="$PWD/.validation_envs/llamacpp/lib/python3.12/site-packages/llama_cpp/lib"
+LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB" .validation_envs/llamacpp/bin/pytest -v tests/test_backends.py
 ```
 
-### Clean Wheel Build & Install Verification
+### Cross-Model & Cross-Backend Benchmarks
 ```bash
-.venv/bin/python -m pip wheel --no-build-isolation --no-deps -w /tmp/wheel_dist .
+.venv/bin/python src/llm_bench/cli.py run --model Qwen/Qwen2.5-0.5B --prompt-tokens 64 --max-new-tokens 64 --precision float16 --runs 5 --warmup-runs 1 --seed 42 --output results/qwen.json
+.venv/bin/python src/llm_bench/cli.py run --model HuggingFaceTB/SmolLM2-360M --prompt-tokens 64 --max-new-tokens 64 --precision float16 --runs 5 --warmup-runs 1 --seed 42 --output results/smollm2.json
+.venv/bin/python src/llm_bench/cli.py run --model EleutherAI/pythia-410m --prompt-tokens 64 --max-new-tokens 64 --precision float16 --runs 5 --warmup-runs 1 --seed 42 --output results/pythia.json
+LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB" .validation_envs/llamacpp/bin/llm-bench run --backend llamacpp --device cuda --model .validation_envs/models/qwen2.5-0.5b-instruct-fp16.gguf --prompt-tokens 64 --max-new-tokens 64 --runs 5 --warmup-runs 1 --output results/llamacpp_fp16.json
+LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB" .validation_envs/llamacpp/bin/llm-bench run --backend llamacpp --device cuda --model .validation_envs/models/qwen2.5-0.5b-instruct-q4_k_m.gguf --prompt-tokens 64 --max-new-tokens 64 --runs 5 --warmup-runs 1 --output results/llamacpp_q4km.json
 ```
 
-### v1.0 Sequence Length Sweep (5 Measured Runs per Cell)
+### v1 & v2 Sweeps & Live Serving
 ```bash
 .venv/bin/python src/llm_bench/cli.py sweep --config experiments/v1/sweep_config.yaml
-```
-
-### v2.0 Offline Output Sweep, Precision, and Static Batching
-```bash
 .venv/bin/python src/llm_bench/cli.py sweep --config experiments/v2/configs/offline_output_sweep.yaml
-.venv/bin/python src/llm_bench/cli.py run --config experiments/v2/configs/precision_fp16.yaml --output experiments/v2/offline/precision_fp16.json
-.venv/bin/python src/llm_bench/cli.py run --config experiments/v2/configs/precision_bf16.yaml --output experiments/v2/offline/precision_bf16.json
-.venv/bin/python src/llm_bench/cli.py run --model Qwen/Qwen2.5-0.5B --prompt-tokens 64 --max-new-tokens 32 --batch-size 1 --runs 5 --warmup-runs 1 --output experiments/v2/offline/batch_1.json
-.venv/bin/python src/llm_bench/cli.py run --model Qwen/Qwen2.5-0.5B --prompt-tokens 64 --max-new-tokens 32 --batch-size 2 --runs 5 --warmup-runs 1 --output experiments/v2/offline/batch_2.json
-.venv/bin/python src/llm_bench/cli.py run --config experiments/v2/configs/batch_4.yaml --output experiments/v2/offline/batch_4.json
-```
-
-### v2.0 Live GPU HTTP Serving Experiments (Closed-Loop 100-Req & Open-Loop Poisson)
-```bash
 .venv/bin/python experiments/v2/run_serving_experiments.py
-```
-
-### Cross-Run Comparison & Telemetry SVG Plotting
-```bash
-.venv/bin/python src/llm_bench/cli.py compare "experiments/v2/serving/closed_c*.json" --output-csv experiments/v2/serving/closed_comparison.csv
-.venv/bin/python src/llm_bench/cli.py plot experiments/v2/serving/closed_c4.json --output experiments/v2/charts/gpu_telemetry_timeline.svg
 ```
