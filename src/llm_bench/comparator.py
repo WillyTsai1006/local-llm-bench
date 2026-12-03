@@ -55,6 +55,13 @@ def check_comparability(results: list[BenchmarkResultV2]) -> list[str]:
             f"output_tokens={sorted(str(x) for x in gen_lens)})."
         )
 
+    for res in results:
+        if res.mode == "serving" and res.serving_summary is not None and not res.serving_summary.is_workload_compliant:
+            warnings.append(
+                f"Non-compliant serving run excluded from controlled comparisons: {res.metadata.benchmark_id} "
+                f"({res.serving_summary.compliant_requests}/{res.serving_summary.successful_requests} compliant)."
+            )
+
     return warnings
 
 
@@ -125,12 +132,13 @@ def render_comparison_table(results: list[BenchmarkResultV2]) -> Table:
             g_tok = res.workload.get("max_new_tokens", 0)
             ttft_str = f"{s.client_ttft_s.mean * 1000.0:.2f}" if s.client_ttft_s else "N/A"
             thr_str = f"{s.aggregate_output_token_throughput_tok_s:.2f}"
+            mode_str = "serving" if s.is_workload_compliant else "serving [NON-COMPLIANT]"
             e2e_str = f"{s.e2e_latency_s.mean:.3f} / {(s.e2e_latency_s.p95 or 0.0):.3f}" if s.e2e_latency_s else "N/A"
             mem_str = (
                 f"{res.telemetry.gpu_memory_used_mib_stats['max'] / 1024.0:.2f}"
                 if (res.telemetry and res.telemetry.gpu_memory_used_mib_stats)
                 else "N/A"
             )
-            table.add_row(model_name, "serving", res.backend.name, str(conc), f"{p_tok}/{g_tok}", ttft_str, thr_str, e2e_str, mem_str)
+            table.add_row(model_name, mode_str, res.backend.name, str(conc), f"{p_tok}/{g_tok}", ttft_str, thr_str, e2e_str, mem_str)
 
     return table

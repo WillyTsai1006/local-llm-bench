@@ -96,6 +96,10 @@ class LlamaCppBackend(BaseInferenceBackend):
             unavailable["cuda"] = "Cannot verify CUDA offload until llama-cpp-python is installed and executed."
         unavailable["pytorch_allocator_memory"] = "llama.cpp uses GGML/CUDA buffers outside PyTorch caching allocator; only NVML device memory is observable."
         unavailable["prefill_ttft_split"] = "llama-cpp-python high-level create_completion() does not expose exact engine prefill-end timestamp without streaming."
+        unavailable["python_server_concurrent_serving"] = (
+            "llama_cpp.server serializes requests under llama_inner_lock, interrupts active streams on new arrivals unless "
+            "--interrupt_requests False is set, and ignores ignore_eos in CreateCompletionRequest; use native llama-server for continuous batching."
+        )
 
         return BackendCapabilities(
             name="llamacpp",

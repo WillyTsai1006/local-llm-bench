@@ -184,7 +184,7 @@ class LocalOpenAIServer:
                     "id": "cmpl-local",
                     "object": "text_completion",
                     "model": self.model_name,
-                    "choices": [{"index": 0, "text": "".join(tokens_text), "finish_reason": "length"}],
+                    "choices": [{"index": 0, "text": "".join(tokens_text), "finish_reason": "length" if n_out >= max_tokens else "stop"}],
                     "usage": {
                         "prompt_tokens": prompt_toks,
                         "completion_tokens": n_out,
@@ -261,7 +261,7 @@ class LocalOpenAIServer:
             "id": "cmpl-local",
             "object": "text_completion",
             "model": self.model_name,
-            "choices": [],
+            "choices": [{"index": 0, "text": "", "finish_reason": "length" if n_out >= max_tokens else "stop"}],
             "usage": {
                 "prompt_tokens": prompt_toks,
                 "completion_tokens": n_out,

@@ -10,7 +10,9 @@
 - `Qwen/Qwen2.5-0.5B-Instruct`: `7ae557604adf67be50417f59c2c2f167def9a775`
 - `HuggingFaceTB/SmolLM2-360M`: `f8027fd0eaeea54caa13c31d31b9fdc459c38b49`
 - `EleutherAI/pythia-410m`: `9879c9b5f8bea9051dcb0e68dff21493d67e9d4f`
-- `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (`qwen2.5-0.5b-instruct-q4_k_m.gguf` `469 MiB`, `qwen2.5-0.5b-instruct-fp16.gguf` `1.2 GiB`): SHA `9217f5db79a2`
+- `Qwen/Qwen2.5-0.5B-Instruct-GGUF`:
+  - `qwen2.5-0.5b-instruct-fp16.gguf` (`1,266,425,696` bytes, SHA256 `8e0ae26000627ed62de0e78e41860af70094558b9d2913385c842a6aa06cf3fc`)
+  - `qwen2.5-0.5b-instruct-q4_k_m.gguf` (`491,400,032` bytes, SHA256 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`)
 
 ## 3. Exact Reproduction Commands
 

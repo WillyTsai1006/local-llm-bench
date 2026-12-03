@@ -260,3 +260,84 @@ async def test_single_token_streaming_and_open_loop_constant_determinism():
             assert r.actual_submit_s >= r.scheduled_submit_s
     finally:
         await srv.stop()
+
+
+def test_sse_parser_extracts_finish_reason():
+    parser = SSEParser()
+    payload = (
+        b'data: {"choices":[{"text":"a","finish_reason":null}]}\n\n'
+        b'data: {"choices":[{"text":"","finish_reason":"length"}]}\n\n'
+        b'data: {"choices":[{"text":"b","finish_reason":"stop"}]}\n\n'
+        b'data: [DONE]\n\n'
+    )
+    events = parser.feed(payload)
+    assert [e.finish_reason for e in events] == [None, "length", "stop", None]
+
+
+@pytest.mark.anyio
+async def test_fixed_length_violation_detected_on_premature_done():
+    # Simulates llama_cpp.server interrupt_requests=True: HTTP 200 with 1 chunk + [DONE] (finish_reason=None)
+    srv = LocalOpenAIServer(mode="mock", mock_chunk_delay_s=0.001, mock_tokens=1)
+    await srv.start()
+    try:
+        cfg_violation = ServingWorkloadConfig(
+            endpoint=srv.url,
+            model="mock",
+            mode="closed-loop",
+            concurrency=2,
+            num_requests=4,
+            max_new_tokens=32,
+            ignore_eos=True,
+            stream=True,
+            enable_telemetry=False,
+        )
+        res = await run_serving_benchmark_async(cfg_violation)
+        s = res.serving_summary
+        assert s is not None
+        assert s.successful_requests == 4
+        assert s.success_rate == 1.0
+        assert s.compliant_requests == 0
+        assert s.non_compliant_requests == 4
+        assert s.workload_compliance_rate == 0.0
+        assert s.is_workload_compliant is False
+        assert all(r.workload_compliant is False for r in res.requests)
+        assert all(r.compliance_violation and "expected 32 output tokens, got 1" in r.compliance_violation for r in res.requests)
+        assert any("WORKLOAD COMPLIANCE VIOLATION" in w for w in res.warnings)
+
+        # Natural-EOS policy allows early stopping without fixed-length violation
+        cfg_natural = cfg_violation.model_copy(update={"ignore_eos": False})
+        res_nat = await run_serving_benchmark_async(cfg_natural)
+        assert res_nat.serving_summary is not None
+        assert res_nat.serving_summary.is_workload_compliant is True
+        assert res_nat.serving_summary.workload_compliance_rate == 1.0
+    finally:
+        await srv.stop()
+
+
+@pytest.mark.anyio
+async def test_fixed_length_compliant_run_marks_is_workload_compliant():
+    srv = LocalOpenAIServer(mode="mock", mock_chunk_delay_s=0.001, mock_tokens=8)
+    await srv.start()
+    try:
+        cfg = ServingWorkloadConfig(
+            endpoint=srv.url,
+            model="mock",
+            mode="closed-loop",
+            concurrency=2,
+            num_requests=4,
+            max_new_tokens=8,
+            ignore_eos=True,
+            stream=True,
+            enable_telemetry=False,
+        )
+        res = await run_serving_benchmark_async(cfg)
+        s = res.serving_summary
+        assert s is not None
+        assert s.successful_requests == 4
+        assert s.compliant_requests == 4
+        assert s.non_compliant_requests == 0
+        assert s.workload_compliance_rate == 1.0
+        assert s.is_workload_compliant is True
+        assert all(r.finish_reason == "length" for r in res.requests)
+    finally:
+        await srv.stop()

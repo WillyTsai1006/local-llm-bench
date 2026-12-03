@@ -26,7 +26,7 @@ source .venv/bin/activate
 pip install -e ".[ml,dev]"
 ```
 
-For isolated `llama.cpp` CUDA setup and the version-pinned `vLLM` RTX 5060 validation procedure, see [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
+For isolated `llama.cpp` CUDA setup see [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md), and for the exact version-pinned `vLLM` RTX 5060 external validation procedure see [docs/VLLM_RTX5060_VALIDATION.md](docs/VLLM_RTX5060_VALIDATION.md).
 
 ---
 
@@ -44,5 +44,5 @@ For isolated `llama.cpp` CUDA setup and the version-pinned `vLLM` RTX 5060 valid
 
 - [docs/FINAL_AUDIT.md](docs/FINAL_AUDIT.md) | [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md)
 - [docs/V1_VALIDATION.md](docs/V1_VALIDATION.md) | [docs/V2_VALIDATION.md](docs/V2_VALIDATION.md)
-- [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) | [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md)
+- [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) | [docs/VLLM_RTX5060_VALIDATION.md](docs/VLLM_RTX5060_VALIDATION.md) | [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md)
 - [docs/EXPERIMENT_RESULTS.md](docs/EXPERIMENT_RESULTS.md) | [CHANGELOG.md](CHANGELOG.md)

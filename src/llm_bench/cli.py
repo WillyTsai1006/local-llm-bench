@@ -294,7 +294,13 @@ def serve_bench(
 
     table.add_row("Mode", f"{cfg.mode} ({cfg.arrival_pattern if cfg.mode == 'open-loop' else f'c={cfg.concurrency}'})")
     table.add_row("Total / Success / Failed / Dropped", f"{s.total_requests} / {s.successful_requests} / {s.failed_requests} / {s.dropped_requests}")
-    table.add_row("Success Rate", f"{s.success_rate * 100:.1f}%")
+    table.add_row("HTTP Success Rate", f"{s.success_rate * 100:.1f}%")
+    comp_label = (
+        f"{s.compliant_requests}/{s.successful_requests} ({s.workload_compliance_rate * 100:.1f}%)"
+        if s.is_workload_compliant
+        else f"[red]NON-COMPLIANT ({s.compliant_requests}/{s.successful_requests}, {s.workload_compliance_rate * 100:.1f}%)[/red]"
+    )
+    table.add_row("Workload Compliance", comp_label)
     table.add_row("Request Throughput", f"{s.request_throughput_req_s:.2f} req/s")
     table.add_row("Aggregate Output Token Throughput", f"{s.aggregate_output_token_throughput_tok_s:.2f} tok/s")
     if s.e2e_latency_s:

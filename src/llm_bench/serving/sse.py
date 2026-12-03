@@ -9,6 +9,7 @@ from typing import Any
 class ParsedSSEChunk:
     done: bool = False
     text: str = ""
+    finish_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     raw: dict[str, Any] | None = None
@@ -42,6 +43,7 @@ class SSEParser:
                     continue
 
                 text = self._extract_text(data)
+                finish_reason = self._extract_finish_reason(data)
                 usage = data.get("usage") or {}
                 prompt_toks = usage.get("prompt_tokens")
                 comp_toks = usage.get("completion_tokens")
@@ -49,12 +51,21 @@ class SSEParser:
                     ParsedSSEChunk(
                         done=False,
                         text=text,
+                        finish_reason=finish_reason,
                         prompt_tokens=int(prompt_toks) if prompt_toks is not None else None,
                         completion_tokens=int(comp_toks) if comp_toks is not None else None,
                         raw=data,
                     )
                 )
         return events
+
+    @staticmethod
+    def _extract_finish_reason(data: dict[str, Any]) -> str | None:
+        choices = data.get("choices") or []
+        if not choices:
+            return None
+        fr = choices[0].get("finish_reason")
+        return str(fr) if fr is not None else None
 
     @staticmethod
     def _extract_text(data: dict[str, Any]) -> str:

@@ -107,6 +107,10 @@ class RequestMetric(BaseModel):
     e2e_latency_s: float
     prompt_tokens: int = 0
     output_tokens: int = 0
+    expected_output_tokens: int | None = None
+    finish_reason: str | None = None
+    workload_compliant: bool = True
+    compliance_violation: str | None = None
     token_count_source: Literal["usage", "estimated_chunks", "none"] = "none"
     chunk_count: int = 0
     inter_chunk_latency_ms: list[float] = Field(default_factory=list)
@@ -129,6 +133,10 @@ class ServingSummary(BaseModel):
     failed_requests: int
     timeout_requests: int
     dropped_requests: int
+    compliant_requests: int = 0
+    non_compliant_requests: int = 0
+    workload_compliance_rate: float = 1.0
+    is_workload_compliant: bool = True
     success_rate: float
     failure_rate: float
     timeout_rate: float

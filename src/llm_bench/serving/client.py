@@ -23,6 +23,55 @@ def _classify_http_status(code: int) -> ErrorType:
     return "http_5xx"
 
 
+def _evaluate_workload_compliance(
+    out_toks: int,
+    max_tokens: int,
+    ignore_eos: bool,
+    finish_reason: str | None,
+) -> tuple[bool, str | None]:
+    if ignore_eos:
+        if out_toks != max_tokens:
+            return (
+                False,
+                f"fixed_length_violation: expected {max_tokens} output tokens, got {out_toks} (finish_reason={finish_reason})",
+            )
+    elif out_toks > max_tokens:
+        return (
+            False,
+            f"max_tokens_exceeded: expected <= {max_tokens} output tokens, got {out_toks} (finish_reason={finish_reason})",
+        )
+    return True, None
+
+
+def _failed_request_metric(
+    request_id: int,
+    scheduled_submit_s: float,
+    actual_submit_s: float,
+    queue_delay_s: float,
+    e2e_latency_s: float,
+    prompt_tokens: int,
+    expected_output_tokens: int,
+    error_type: ErrorType,
+    error_message: str,
+    status_code: int | None = None,
+) -> RequestMetric:
+    return RequestMetric(
+        request_id=request_id,
+        scheduled_submit_s=scheduled_submit_s,
+        actual_submit_s=actual_submit_s,
+        queue_delay_s=queue_delay_s,
+        e2e_latency_s=e2e_latency_s,
+        prompt_tokens=prompt_tokens,
+        expected_output_tokens=expected_output_tokens,
+        workload_compliant=False,
+        compliance_violation=f"request_failed:{error_type}",
+        status_code=status_code,
+        success=False,
+        error_type=error_type,
+        error_message=error_message,
+    )
+
+
 async def send_serving_request(
     client: httpx2.AsyncClient,
     endpoint_url: str,
@@ -62,6 +111,7 @@ async def send_serving_request(
     text_chunks: list[str] = []
     usage_prompt: int | None = None
     usage_comp: int | None = None
+    finish_reason: str | None = None
     status_code: int | None = None
 
     try:
@@ -78,17 +128,17 @@ async def send_serving_request(
                 if status_code >= 400:
                     body = await resp.aread()
                     e2e = time.perf_counter() - req_start
-                    return RequestMetric(
+                    return _failed_request_metric(
                         request_id=request_id,
                         scheduled_submit_s=scheduled_submit_s,
                         actual_submit_s=actual_submit_s,
                         queue_delay_s=queue_delay_s,
                         e2e_latency_s=e2e,
                         prompt_tokens=prompt_tokens_est,
-                        status_code=status_code,
-                        success=False,
+                        expected_output_tokens=max_tokens,
                         error_type=_classify_http_status(status_code),
                         error_message=body.decode("utf-8", errors="replace")[:300],
+                        status_code=status_code,
                     )
 
                 async for raw_bytes in resp.aiter_bytes():
@@ -97,22 +147,24 @@ async def send_serving_request(
                     for ev in events:
                         if ev.parse_error:
                             e2e = time.perf_counter() - req_start
-                            return RequestMetric(
+                            return _failed_request_metric(
                                 request_id=request_id,
                                 scheduled_submit_s=scheduled_submit_s,
                                 actual_submit_s=actual_submit_s,
                                 queue_delay_s=queue_delay_s,
                                 e2e_latency_s=e2e,
                                 prompt_tokens=prompt_tokens_est,
-                                status_code=status_code,
-                                success=False,
+                                expected_output_tokens=max_tokens,
                                 error_type="parse_error",
                                 error_message=ev.parse_error,
+                                status_code=status_code,
                             )
                         if ev.prompt_tokens is not None:
                             usage_prompt = ev.prompt_tokens
                         if ev.completion_tokens is not None:
                             usage_comp = ev.completion_tokens
+                        if ev.finish_reason is not None:
+                            finish_reason = ev.finish_reason
                         if ev.done:
                             continue
                         if first_chunk_time is None:
@@ -131,6 +183,7 @@ async def send_serving_request(
             p_toks = usage_prompt if usage_prompt is not None else prompt_tokens_est
             first_chunk_lat = (first_chunk_time - req_start) if first_chunk_time is not None else None
             client_ttft = (first_text_time - req_start) if first_text_time is not None else first_chunk_lat
+            compliant, violation = _evaluate_workload_compliance(out_toks, max_tokens, ignore_eos, finish_reason)
 
             tpot = None
             if client_ttft is not None and out_toks >= 2:
@@ -147,6 +200,10 @@ async def send_serving_request(
                 e2e_latency_s=e2e,
                 prompt_tokens=p_toks,
                 output_tokens=out_toks,
+                expected_output_tokens=max_tokens,
+                finish_reason=finish_reason,
+                workload_compliant=compliant,
+                compliance_violation=violation,
                 token_count_source=tok_src,
                 chunk_count=len(chunk_times),
                 inter_chunk_latency_ms=icl_ms,
@@ -160,44 +217,47 @@ async def send_serving_request(
             e2e = req_end - req_start
             status_code = resp.status_code
             if status_code >= 400:
-                return RequestMetric(
+                return _failed_request_metric(
                     request_id=request_id,
                     scheduled_submit_s=scheduled_submit_s,
                     actual_submit_s=actual_submit_s,
                     queue_delay_s=queue_delay_s,
                     e2e_latency_s=e2e,
                     prompt_tokens=prompt_tokens_est,
-                    status_code=status_code,
-                    success=False,
+                    expected_output_tokens=max_tokens,
                     error_type=_classify_http_status(status_code),
                     error_message=resp.text[:300],
+                    status_code=status_code,
                 )
             try:
                 data = resp.json()
             except json.JSONDecodeError as exc:
-                return RequestMetric(
+                return _failed_request_metric(
                     request_id=request_id,
                     scheduled_submit_s=scheduled_submit_s,
                     actual_submit_s=actual_submit_s,
                     queue_delay_s=queue_delay_s,
                     e2e_latency_s=e2e,
                     prompt_tokens=prompt_tokens_est,
-                    status_code=status_code,
-                    success=False,
+                    expected_output_tokens=max_tokens,
                     error_type="parse_error",
                     error_message=str(exc),
+                    status_code=status_code,
                 )
             usage = data.get("usage") or {}
             p_toks = int(usage.get("prompt_tokens", prompt_tokens_est))
             c_toks = usage.get("completion_tokens")
+            choices = data.get("choices") or []
+            if choices and choices[0].get("finish_reason") is not None:
+                finish_reason = str(choices[0]["finish_reason"])
             if c_toks is not None:
                 out_toks = int(c_toks)
                 tok_src = "usage"
             else:
-                choices = data.get("choices") or []
                 txt = choices[0].get("text", "") if choices else ""
                 out_toks = max(len(txt.split()), 1) if txt else 0
                 tok_src = "estimated_chunks" if out_toks > 0 else "none"
+            compliant, violation = _evaluate_workload_compliance(out_toks, max_tokens, ignore_eos, finish_reason)
 
             return RequestMetric(
                 request_id=request_id,
@@ -209,6 +269,10 @@ async def send_serving_request(
                 e2e_latency_s=e2e,
                 prompt_tokens=p_toks,
                 output_tokens=out_toks,
+                expected_output_tokens=max_tokens,
+                finish_reason=finish_reason,
+                workload_compliant=compliant,
+                compliance_violation=violation,
                 token_count_source=tok_src,
                 chunk_count=1 if out_toks > 0 else 0,
                 status_code=status_code,
@@ -217,40 +281,40 @@ async def send_serving_request(
 
     except asyncio.CancelledError:
         e2e = time.perf_counter() - req_start
-        return RequestMetric(
+        return _failed_request_metric(
             request_id=request_id,
             scheduled_submit_s=scheduled_submit_s,
             actual_submit_s=actual_submit_s,
             queue_delay_s=queue_delay_s,
             e2e_latency_s=e2e,
             prompt_tokens=prompt_tokens_est,
-            success=False,
+            expected_output_tokens=max_tokens,
             error_type="cancelled",
             error_message="Request cancelled",
         )
     except httpx2.TimeoutException as exc:
         e2e = time.perf_counter() - req_start
-        return RequestMetric(
+        return _failed_request_metric(
             request_id=request_id,
             scheduled_submit_s=scheduled_submit_s,
             actual_submit_s=actual_submit_s,
             queue_delay_s=queue_delay_s,
             e2e_latency_s=e2e,
             prompt_tokens=prompt_tokens_est,
-            success=False,
+            expected_output_tokens=max_tokens,
             error_type="timeout",
             error_message=str(exc) or "Request timed out",
         )
     except httpx2.HTTPError as exc:
         e2e = time.perf_counter() - req_start
-        return RequestMetric(
+        return _failed_request_metric(
             request_id=request_id,
             scheduled_submit_s=scheduled_submit_s,
             actual_submit_s=actual_submit_s,
             queue_delay_s=queue_delay_s,
             e2e_latency_s=e2e,
             prompt_tokens=prompt_tokens_est,
-            success=False,
+            expected_output_tokens=max_tokens,
             error_type="connection_error",
             error_message=str(exc),
         )

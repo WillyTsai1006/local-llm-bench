@@ -20,6 +20,12 @@ def compute_serving_summary(
     n_fail = len(failed)
     n_time = len(timeouts)
 
+    compliant = [r for r in succ if r.workload_compliant]
+    n_compliant = len(compliant)
+    n_non_compliant = n_succ - n_compliant
+    compliance_rate = (n_compliant / n_succ) if n_succ > 0 else 0.0
+    is_compliant = n_succ > 0 and n_non_compliant == 0
+
     success_rate = (n_succ / total) if total > 0 else 0.0
     failure_rate = (n_fail / total) if total > 0 else 0.0
     timeout_rate = (n_time / total) if total > 0 else 0.0
@@ -73,6 +79,12 @@ def compute_serving_summary(
         )
     if any(r.token_count_source == "estimated_chunks" for r in succ):
         warnings.append("Some responses lacked server usage.completion_tokens; output tokens estimated from SSE text chunks.")
+    if n_non_compliant > 0:
+        sample_viol = next((r.compliance_violation for r in succ if not r.workload_compliant and r.compliance_violation), "output token mismatch")
+        warnings.append(
+            f"WORKLOAD COMPLIANCE VIOLATION: {n_non_compliant}/{n_succ} HTTP-200 requests failed output-length compliance "
+            f"(e.g. {sample_viol}). Exclude this run from controlled fixed-length performance comparisons."
+        )
 
     summary = ServingSummary(
         total_requests=total,
@@ -80,6 +92,10 @@ def compute_serving_summary(
         failed_requests=n_fail,
         timeout_requests=n_time,
         dropped_requests=dropped_requests,
+        compliant_requests=n_compliant,
+        non_compliant_requests=n_non_compliant,
+        workload_compliance_rate=compliance_rate,
+        is_workload_compliant=is_compliant,
         success_rate=success_rate,
         failure_rate=failure_rate,
         timeout_rate=timeout_rate,
