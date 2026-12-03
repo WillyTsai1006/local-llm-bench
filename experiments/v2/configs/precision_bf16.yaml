@@ -1,0 +1,12 @@
+model: Qwen/Qwen2.5-0.5B
+model_revision: main
+precision: bfloat16
+prompt_tokens: 64
+max_new_tokens: 64
+batch_size: 1
+ignore_eos: true
+runs: 5
+warmup_runs: 1
+local_files_only: true
+device: cuda
+backend: transformers

@@ -2,10 +2,13 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+build/
+dist/
 
 # Virtual environments
 .venv/
 venv/
+.validation_envs/
 
 # Testing
 .pytest_cache/
@@ -22,6 +25,6 @@ venv/
 # OS
 .DS_Store
 
-# Benchmark results
+# Ad-hoc benchmark results (preserved benchmark experiments live under experiments/)
 results/*
 !results/.gitkeep

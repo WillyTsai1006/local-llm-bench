@@ -1,25 +1,55 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "local-llm-bench"
-version = "0.1.0"
-description = "A lightweight benchmarking tool for local LLM inference on NVIDIA GPUs."
+version = "2.0.0"
+description = "A reproducible benchmarking suite for local LLM inference and serving on NVIDIA GPUs."
 readme = "README.md"
 requires-python = ">=3.11"
 
 dependencies = [
-    "typer",
-    "rich",
-    "nvidia-ml-py",
+    "typer>=0.12",
+    "rich>=13.0",
+    "nvidia-ml-py>=12.0",
+    "pydantic>=2.0",
+    "PyYAML>=6.0",
+    "httpx2>=2.0",
+    "h11>=0.14",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
 ml = [
-    "torch",
-    "transformers",
+    "torch>=2.1",
+    "transformers>=4.45",
+    "tokenizers>=0.19",
 ]
-
+llamacpp = [
+    "llama-cpp-python>=0.2.90",
+]
+vllm = [
+    "vllm>=0.6.0",
+]
+charts = [
+    "matplotlib>=3.8",
+]
 dev = [
-    "pytest",
+    "pytest>=8.0",
 ]
 
 [project.scripts]
 llm-bench = "llm_bench.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: requires a local NVIDIA CUDA GPU and cached model weights",
+    "slow: long-running benchmark or stress test",
+    "llamacpp: requires llama-cpp-python or llama-server and a GGUF model",
+    "vllm: requires vLLM runtime and compatible GPU",
+]
