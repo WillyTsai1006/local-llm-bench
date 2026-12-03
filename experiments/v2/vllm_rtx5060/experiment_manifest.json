@@ -1,0 +1,148 @@
+{
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+    "architecture": "Blackwell (sm_120, compute capability 12.0)",
+    "vram_total_mib": 8151,
+    "windows_driver": "591.91",
+    "driver_cuda_compat": "13.1",
+    "os": "Ubuntu 24.04.5 LTS (WSL2, Linux 6.18.58.1-microsoft-standard-WSL2)",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13450HX",
+    "wsl_ram_gib": 23.28
+  },
+  "software": {
+    "python": "3.12.16",
+    "vllm": "0.34.0",
+    "torch": "2.14.0+cu130",
+    "torchaudio": "2.11.0+cu130",
+    "torchvision": "0.29.0+cu130",
+    "flashinfer_python": "0.7.3",
+    "nvidia_cutlass_dsl": "4.8.0",
+    "transformers": "5.22.2",
+    "tokenizers": "0.23.3",
+    "triton": "3.8.0",
+    "attention_backend": "FLASH_ATTN (FlashAttention v2)"
+  },
+  "model": {
+    "repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "resolved_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "precision": "float16",
+    "max_model_len": 2048,
+    "vllm_gpu_memory_utilization": 0.6
+  },
+  "telemetry_summary": {
+    "vllm_closed_loop": {
+      "c=1": {
+        "samples": 182,
+        "gpu_util_mean_pct": 75.2,
+        "gpu_util_max_pct": 100.0,
+        "vram_max_mib": 8073.2,
+        "power_mean_w": 59.2,
+        "power_max_w": 83.4,
+        "temp_max_c": 66.0
+      },
+      "c=2": {
+        "samples": 96,
+        "gpu_util_mean_pct": 91.5,
+        "gpu_util_max_pct": 100.0,
+        "vram_max_mib": 8087.8,
+        "power_mean_w": 73.4,
+        "power_max_w": 92.8,
+        "temp_max_c": 70.0
+      },
+      "c=4": {
+        "samples": 36,
+        "gpu_util_mean_pct": 83.8,
+        "gpu_util_max_pct": 95.0,
+        "vram_max_mib": 8077.2,
+        "power_mean_w": 69.1,
+        "power_max_w": 75.6,
+        "temp_max_c": 69.0
+      },
+      "c=8": {
+        "samples": 20,
+        "gpu_util_mean_pct": 79.7,
+        "gpu_util_max_pct": 97.0,
+        "vram_max_mib": 8074.8,
+        "power_mean_w": 70.4,
+        "power_max_w": 78.3,
+        "temp_max_c": 69.0
+      }
+    },
+    "transformers_closed_loop": {
+      "c=1": {
+        "samples": 646,
+        "gpu_util_mean_pct": 26.8,
+        "gpu_util_max_pct": 32.0,
+        "vram_max_mib": 4517.2,
+        "power_mean_w": 39.2,
+        "power_max_w": 48.4,
+        "temp_max_c": 65.0
+      },
+      "c=2": {
+        "samples": 719,
+        "gpu_util_mean_pct": 25.8,
+        "gpu_util_max_pct": 37.0,
+        "vram_max_mib": 4796.0,
+        "power_mean_w": 39.6,
+        "power_max_w": 45.8,
+        "temp_max_c": 70.0
+      },
+      "c=4": {
+        "samples": 1112,
+        "gpu_util_mean_pct": 17.3,
+        "gpu_util_max_pct": 35.0,
+        "vram_max_mib": 4777.1,
+        "power_mean_w": 35.2,
+        "power_max_w": 63.0,
+        "temp_max_c": 71.0
+      },
+      "c=8": {
+        "samples": 816,
+        "gpu_util_mean_pct": 23.7,
+        "gpu_util_max_pct": 38.0,
+        "vram_max_mib": 2742.8,
+        "power_mean_w": 38.7,
+        "power_max_w": 48.0,
+        "temp_max_c": 69.0
+      }
+    },
+    "vllm_open_loop": {
+      "r=15": {
+        "samples": 65,
+        "gpu_util_mean_pct": 48.8,
+        "gpu_util_max_pct": 97.0,
+        "vram_max_mib": 7960.4,
+        "power_mean_w": 33.9,
+        "power_max_w": 77.8,
+        "temp_max_c": 67.0
+      },
+      "r=40": {
+        "samples": 26,
+        "gpu_util_mean_pct": 83.1,
+        "gpu_util_max_pct": 97.0,
+        "vram_max_mib": 8008.7,
+        "power_mean_w": 65.9,
+        "power_max_w": 78.1,
+        "temp_max_c": 65.0
+      },
+      "r=60": {
+        "samples": 19,
+        "gpu_util_mean_pct": 73.9,
+        "gpu_util_max_pct": 91.0,
+        "vram_max_mib": 7936.9,
+        "power_mean_w": 64.0,
+        "power_max_w": 77.9,
+        "temp_max_c": 67.0
+      },
+      "r=150": {
+        "samples": 9,
+        "gpu_util_mean_pct": 65.1,
+        "gpu_util_max_pct": 94.0,
+        "vram_max_mib": 7915.3,
+        "power_mean_w": 61.8,
+        "power_max_w": 77.7,
+        "temp_max_c": 66.0
+      }
+    }
+  }
+}

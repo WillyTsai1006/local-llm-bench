@@ -1,0 +1,3 @@
+benchmark_id,mode,backend,model,concurrency_or_batch,requests_or_runs,success_rate,workload_compliance_rate,is_workload_compliant,req_per_s,output_tok_per_s,ttft_mean_ms,e2e_p50_s,e2e_p95_s,e2e_p99_s
+bench_20261203_075834_b15027,offline,vllm,Qwen/Qwen2.5-0.5B-Instruct,1,5,1.0,1.0,True,,71.78057842170159,,0.895357580000109,0.9334530979998817,0.9388023675998557
+bench_20261203_080510_9f8604,offline,transformers,Qwen/Qwen2.5-0.5B-Instruct,1,5,1.0,1.0,True,,56.26083151910889,19.610774200009473,1.1251530609997644,1.1853472072000841,1.1921095750400672
