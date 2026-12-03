@@ -1,91 +1,16 @@
-# Quality Assurance & Test Plan: Local LLM Bench
+# Quality Assurance & Test Plan (v2.0.0)
 
-## 1. Test Strategy Overview
+## 1. Implemented Test Modules
+- `tests/test_metrics.py`: Core throughput & summary stats.
+- `tests/test_core.py`: Throughput/TPOT edge cases (`0` and negative inputs), R-7 percentiles, `BenchmarkConfig` validation, `BenchmarkResultV1` serialization round-trips.
+- `tests/test_export_compare.py`: JSON round-trip, runs & summary CSV exports, comparison rendering.
+- `tests/test_cli.py`: Typer CLI `system`, `--help` (all v1/v2 subcommands), and invalid argument rejection.
+- `tests/test_v1_correctness.py`: Warm-up/cold exclusion, 0/1-token `None` semantics, exception-safe backend shutdown & NVML cleanup, YAML/JSON config loading, and `@pytest.mark.gpu` live CUDA token-ID parity vs HF `model.generate()`.
+- `tests/test_backends.py`: Registry discovery, `llm-bench backends` CLI, GGUF quantization inference, mocked `LlamaCppBackend` lifecycle, `VLLMBackend` compatibility checks, serving adapter payloads, and guarded `@pytest.mark.llamacpp` / `@pytest.mark.vllm` skips.
+- `tests/test_serving.py`: `SSEParser` partial feeds/usage/malformed JSON, dataset workload generation, streaming vs non-streaming closed-loop, open-loop seeded Poisson overload drops, HTTP 429/500/timeout error classification, cancellation cleanup without leaked tasks, and `@pytest.mark.gpu` end-to-end live GPU streaming server + telemetry.
+- `tests/test_telemetry.py`: `--remote` telemetry guard (`disabled_remote_server`), per-sensor unsupported fallbacks, and exception-safe thread shutdown.
+- `tests/test_migration_charts.py`: `v1 -> v2` migration, cross-mode incompatibility warnings, v2 CSV exports, SVG line/bar/telemetry charts, and `llm-bench plot` CLI.
 
-The testing strategy ensures metric precision, architectural decoupling, and cross-platform reliability without demanding excessive GPU compute during CI/CD.
-
-```
-                     +---------------------------------------+
-                     |          End-to-End Tests             |
-                     |  - Full CLI runs with real/tiny model |
-                     |  - Export validation (JSON & CSV)     |
-                     +---------------------------------------+
-                                        ^
-                                        |
-                     +---------------------------------------+
-                     |         Integration Tests             |
-                     |  - Mock GPU & NVML metrics pipeline   |
-                     |  - Subprocess HTTP serving client     |
-                     +---------------------------------------+
-                                        ^
-                                        |
-                     +---------------------------------------+
-                     |            Unit Tests                 |
-                     |  - Mathematical & statistical logic   |
-                     |  - Pydantic schema validation         |
-                     |  - Workload generators                |
-                     +---------------------------------------+
-```
-
----
-
-## 2. Test Suites & Coverage Targets
-
-### 2.1. Unit Tests (`tests/unit/`)
-- `test_metrics.py`:
-  - `calculate_throughput(tokens, seconds)`: Exact values, division by zero handling.
-  - `summarize(values)`: Mean, median, min, max, standard deviation with $N \ge 1$.
-  - `calculate_tpot(decode_latency, tokens)`: Exact ms/token calculation.
-  - `calculate_percentiles(values, [50, 90, 95, 99])`: Correct interpolation.
-- `test_schemas.py`:
-  - Validates `BenchmarkResultV1` and `BenchmarkResultV2` serialization and deserialization.
-  - Enforces schema version tags (`schema_version: "1.0.0"`).
-  - Rejects malformed JSON results.
-- `test_workload.py`:
-  - Validates synthetic prompt generators for exact token counts.
-  - Validates arrival schedule distributions (Poisson, constant rate).
-
-### 2.2. Integration & Mock Tests (`tests/integration/`)
-- `test_nvml_monitor.py`:
-  - Tests `NvmlMemoryMonitor` start, sample, and stop lifecycle.
-  - Fallback testing when NVML is simulated or GPU is absent.
-- `test_result_export.py`:
-  - Tests `save_json` and `save_csv` with temporary directories.
-  - Verifies directory auto-creation (`parents=True, exist_ok=True`).
-- `test_serving_client.py`:
-  - Uses `pytest-mock` or `respx` / `aioresponses` to simulate an OpenAI `/v1/chat/completions` SSE stream.
-  - Validates TTFT, ITL, and total latency calculation from chunk arrivals.
-
-### 2.3. End-to-End Smoke Tests (`tests/e2e/`)
-- `test_cli_smoke.py`:
-  - Runs `llm-bench system` via Typer `CliRunner` and asserts exit code 0.
-  - Runs `llm-bench run --model Qwen/Qwen2.5-0.5B --runs 1 --warmup-runs 0 --max-new-tokens 8` (guarded by `@pytest.mark.gpu`).
-  - Asserts output JSON structure matches schema.
-
----
-
-## 3. Test Automation & Quality Gates
-
-### 3.1. Quality Gate Matrix
-Before any version tag or release is cut:
-
-| Quality Gate | Tool / Command | Success Criteria |
-| :--- | :--- | :--- |
-| **Linting & Formatting** | `ruff check .` / `black --check .` | 0 errors, 0 warnings |
-| **Type Checking** | `mypy src/` | Clean typing across all public APIs |
-| **Unit Test Suite** | `pytest tests/unit/` | 100% pass rate in < 5 seconds |
-| **Integration Suite** | `pytest tests/integration/` | 100% pass rate |
-| **Hardware Smoke** | `pytest tests/e2e/ -m gpu` | Passes on local GTX 1650 Max-Q |
-| **Schema Validation** | Automated schema validator | Sample JSON passes Pydantic model check |
-
-### 3.2. Verification Commands
-```bash
-# Run all unit tests
-.venv/bin/pytest tests/
-
-# Run type check (when mypy configured)
-.venv/bin/mypy src/llm_bench
-
-# Run complete verification
-.venv/bin/pytest -v
-```
+## 2. Verification Results
+Executed `.venv/bin/pytest -v tests/`:
+- **41 passed, 2 skipped, 0 failed** (`test_llamacpp_real_execution` and `test_vllm_real_execution` skipped with explicit blocker messages).

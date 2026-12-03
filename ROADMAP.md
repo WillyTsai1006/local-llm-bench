@@ -1,65 +1,21 @@
-# Local LLM Bench Roadmap (v1.0 to v2.0)
+# Local LLM Bench Roadmap (v0.1.0 → v2.0.0)
 
-## Project Vision
+## v1.0.0 — Single-GPU Offline Benchmarking (Completed on `v1-dev`)
+- [x] CLI (`system`, `run`, `sweep`, `compare`) with YAML/JSON `--config` support
+- [x] `TransformersBackend` with CUDA sync boundaries, pre-allocated attention mask, `dtype` selection, and context validation
+- [x] Fixed-length (`--ignore-eos`) and natural (`--natural-eos`) generation policies
+- [x] Token-ID parity validation against Hugging Face `model.generate()`
+- [x] TTFT, Decode Latency, E2E Latency, TPOT, Decode & E2E throughput, zero/single-token `None` semantics
+- [x] PyTorch allocated/reserved GiB + exception-safe NVML device peak memory monitor
+- [x] Versioned `BenchmarkResultV1` schema (`1.0.0`), JSON & CSV export, SVG charts, and `docs/V1_VALIDATION.md`
 
-Deliver a production-grade, scientifically defensible, and reproducible LLM inference benchmarking suite for local NVIDIA GPUs, scaling from single-GPU offline model profiling to high-concurrency multi-backend HTTP serving benchmarks.
-
----
-
-## Current Status: v0.1.0 (Audit & Baseline Established)
-
-- [x] Initial repository structure
-- [x] NVIDIA GPU inspection CLI (`llm-bench system`)
-- [x] Hugging Face causal model loading and CUDA inference
-- [x] Manual autoregressive decoding loop with modern `cache` API
-- [x] Time To First Token (TTFT) and decode latency measurement
-- [x] Decode throughput calculation
-- [x] Cold vs. warm inference measurement
-- [x] Warm-up runs and repeated statistical aggregation
-- [x] PyTorch memory profiling (max allocated & max reserved)
-- [x] NVML device-level peak memory sampling thread
-- [x] Baseline GPU verification on NVIDIA GTX 1650 Max-Q (4 GiB)
-- [x] Comprehensive Architecture Audit & Specifications completed
-
----
-
-## Phase 1: Towards v1.0.0 — Production Single-GPU Offline Benchmark
-
-- [ ] **Working Tree Hygiene:** Clean up and commit existing working tree modifications.
-- [ ] **Schema Versioning:** Implement formal Pydantic schema `BenchmarkResultV1` (`schema_version: "1.0.0"`).
-- [ ] **Methodology Fixes:**
-  - [ ] Add explicit generation stopping & EOS policy (`ignore_eos=True|False`).
-  - [ ] Add Time Per Output Token (TPOT) and End-to-End throughput calculations.
-  - [ ] Add model load time tracking ($T_{load}$).
-  - [ ] Support offline-only model loading (`local_files_only`) to eliminate Hub lookup stalls.
-  - [ ] Eliminate inner-loop GPU tensor concatenation for attention masks.
-- [ ] **Export & Analysis:**
-  - [ ] Add CSV export for single runs and sweeps.
-  - [ ] Implement parameter sweep CLI (`llm-bench sweep`).
-  - [ ] Implement multi-model comparison CLI (`llm-bench compare`).
-- [ ] **Test Coverage:** Unit test suite for schema, metrics, and error boundaries.
-
----
-
-## Phase 2: Towards v2.0.0 — Multi-Backend Serving & Concurrency Suite
-
-- [ ] **Inference Backend Abstraction:**
-  - [ ] Define `BaseInferenceBackend` interface.
-  - [ ] Refactor Transformers backend.
-  - [ ] Implement llama.cpp / GGUF backend with CUDA offloading.
-  - [ ] Implement vLLM backend with capability detection and low-VRAM safeguards.
-- [ ] **HTTP Serving Benchmarking:**
-  - [ ] OpenAI-compatible `/v1/chat/completions` asynchronous streaming client.
-  - [ ] Inter-Token Latency (ITL) and chunk arrival tracking.
-  - [ ] Closed-loop load generation (Virtual Users).
-  - [ ] Open-loop load generation (Poisson arrival rates).
-  - [ ] P50, P90, P95, P99 percentile latency reporting.
-- [ ] **Advanced Telemetry:**
-  - [ ] Background telemetry thread capturing GPU power (Watts), temperature (°C), and SM utilization (%).
-  - [ ] Host CPU and RAM profiling (`psutil`).
-- [ ] **Cross-Backend Comparison:**
-  - [ ] Controlled evaluation matching tokenizer, precision, quantization, and generation flags.
-  - [ ] Comparative summary tables and reporting charts.
-- [ ] **Documentation & Release:**
-  - [ ] Complete user guides, installation recipes, and hardware qualification matrices.
-  - [ ] v2.0.0 production release tag.
+## v2.0.0 — Multi-Backend, HTTP Serving & Telemetry (Implemented on `v2-dev`)
+- [x] Backend registry, capability descriptors, and `llm-bench backends` command
+- [x] `LlamaCppBackend` + `LlamaCppServingAdapter` (mocked unit tests pass; local hardware run blocked by missing `llama-cpp-python`/GGUF)
+- [x] `VLLMBackend` + `VLLMServingAdapter` (compatibility gating & adapter tests pass; local hardware run blocked by Python 3.15 / 4 GiB / no Tensor Cores / missing `vllm`)
+- [x] `llm-bench serve-bench` async HTTP client, incremental `SSEParser`, streaming/non-streaming modes, error/timeout classification
+- [x] Closed-loop (virtual users) & open-loop (constant / seeded Poisson with bounded pending queue & drop tracking) workload generators
+- [x] Serving summary stats with P50, P90, P95, P99 and sample-size warnings
+- [x] Timestamped NVML + `/proc` `SystemTelemetryMonitor` with `--remote` safety guard
+- [x] `BenchmarkResultV2` (`2.0.0`), explicit `v1 -> v2` migration, mismatch detection in `compare`, and `llm-bench plot` SVG charts
+- [x] 41 passing automated tests + 2 explicitly skipped blocked hardware tests, real GPU serving experiments (`100` req/level), and complete documentation

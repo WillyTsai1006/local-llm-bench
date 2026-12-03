@@ -1,144 +1,97 @@
-# Local LLM Bench
+# Local LLM Bench (v2.0.0)
 
-A reproducible, scientifically defensible benchmarking tool for measuring local large language model inference performance on NVIDIA GPUs.
+A reproducible, scientifically defensible benchmarking suite for evaluating local LLM offline inference and HTTP serving performance on NVIDIA GPUs.
 
 ## Overview
 
-Local LLM Bench provides precise, production-grade inference performance profiling for local models on NVIDIA GPUs. It addresses the common pitfalls of casual benchmarking (unaccounted CUDA asynchronous dispatch, cold-start kernel compilation, missing EOS handling, untyped outputs) by establishing explicit measurement boundaries, versioned result contracts, and comprehensive hardware telemetry.
+`local-llm-bench` separates offline engine micro-benchmarking from concurrent HTTP serving benchmarks, enforcing strict CUDA synchronization boundaries, versioned result contracts (`1.0.0` & `2.0.0`), background GPU/host telemetry, and reproducible experiment configs.
 
-### Key Capabilities in v1.0.0
-- **Hardware & Environment Inspection:** Complete audit of CPU, RAM, CUDA runtime, NVIDIA driver, GPU architecture, compute capability, and VRAM.
-- **Scientific Measurement Boundaries:** Explicit CUDA synchronization separating prefill ($TTFT$) from decode generation.
-- **Comprehensive Metrics:** TTFT ($ms$), Decode Latency ($s$), End-to-End Latency ($s$), Decode Throughput ($tokens/s$), E2E Throughput ($tokens/s$), Time Per Output Token ($TPOT$, $ms/token$), and distribution percentiles (Mean, Median, Min, Max, Std Dev, P90).
-- **Generation Policies:** Explicit support for fixed-length generation (`--ignore-eos`) and natural generation (`--natural-eos`).
-- **Telemetry & VRAM Profiling:** Dual-layer memory profiling tracking PyTorch caching allocator peak allocated/reserved memory alongside continuous background NVML device memory sampling.
-- **Workload Sweeps:** Parameter matrix testing across variable prompt and output sequence lengths (`llm-bench sweep`).
-- **Cross-Model Comparison:** Multi-run comparative analysis across exported JSON results (`llm-bench compare`).
-- **Data Contracts & Export:** Versioned JSON schema (`1.0.0`) and CSV export for downstream analysis and visualization.
-- **v2.0 Extension Foundation:** Pluggable backend abstraction layer (`BaseInferenceBackend`) ready for vLLM and llama.cpp integration.
+### Implemented Capabilities (v2.0.0)
+- **System & Backend Discovery:** `llm-bench system` and `llm-bench backends` report Python, PyTorch, CUDA, driver, GPU compute capability, VRAM (GiB), installed backends, and exact hardware/dependency blockers.
+- **Offline Single-GPU Benchmarking (`llm-bench run`, `llm-bench sweep`):**
+  - Hugging Face Transformers backend (`TransformersBackend`) with exact greedy token-ID parity against `model.generate()`, static batching (`--batch-size`), fixed-length (`--ignore-eos`) vs. natural EOS (`--natural-eos`) policies, and context-length validation.
+  - `LlamaCppBackend` (GGUF + `n_ctx` + `n_gpu_layers` + CUDA offload verification) and `VLLMBackend` (capability & VRAM gated) integrations.
+- **HTTP Serving & Concurrent Workloads (`llm-bench serve-bench`):**
+  - Asynchronous `httpx2` client with incremental `SSEParser` (`--stream` and `--no-stream`).
+  - Closed-loop virtual users and open-loop (`constant` / seeded `poisson`) arrival-rate control with bounded pending queue (`--max-pending`) and explicit error/drop classification (`dropped_overload`, `timeout`, `http_429`, `http_4xx`, `http_5xx`, `parse_error`, `cancelled`).
+  - Built-in `LocalOpenAIServer` (`mock` and live GPU streaming `transformers` modes).
+- **Metrics & Percentiles:** Engine TTFT, client-observed streaming TTFT, first-chunk latency, inter-chunk latency (ICL), TPOT, request throughput (`req/s`), aggregate output/input token throughput (`tok/s`), and P50/P90/P95/P99 latency distributions.
+- **Timestamped Telemetry (`SystemTelemetryMonitor`):** NVML GPU VRAM, utilization, power (W), temperature (°C), SM/mem clocks, plus Linux `/proc` host CPU %, RAM (GiB), and process RSS (MiB) — automatically disabled for `--remote` endpoints.
+- **Comparison & SVG Charts (`llm-bench compare`, `llm-bench plot`):** Automatic `v1 -> v2` schema migration, incompatibility warnings, CSV exports, and pure-Python SVG charts.
 
 ---
 
 ## Installation
 
-### Prerequisites
-- Linux (Fedora, Ubuntu, Debian, or RHEL)
-- NVIDIA GPU with compatible driver and CUDA toolkit
-- Python >= 3.11
-
-### Setup
-Clone the repository and install in editable mode:
-
 ```bash
 git clone https://github.com/WillyTsai1006/local-llm-bench.git
 cd local-llm-bench
 
-# Create virtual environment
 python3 -m venv .venv
 source .venv/bin/activate
-
-# Install project and dependencies
 pip install -e ".[ml,dev]"
 ```
 
+Optional backends (`llamacpp`, `vllm`) should be installed in isolated environments matching their Python/CUDA requirements. See [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) and [docs/V2_VALIDATION.md](docs/V2_VALIDATION.md).
+
 ---
 
-## CLI Usage Guide
+## CLI Usage Examples
 
-### 1. Inspect System and Hardware
 ```bash
+# Inspect hardware & registered backends
 llm-bench system
-```
-Example output:
-```text
-                      System & Hardware Information                      
-┏━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Property           ┃ Value                                            ┃
-┡━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Python             │ 3.15.0                                           │
-│ PyTorch            │ 2.15.0+cu132                                     │
-│ CUDA Available     │ True                                             │
-│ CUDA Runtime       │ 13.2                                             │
-│ NVIDIA Driver      │ 615.78.08                                        │
-│ GPU Name           │ NVIDIA GeForce GTX 1650 with Max-Q Design        │
-│ Compute Capability │ 7.5                                              │
-│ Total VRAM         │ 4.00 GiB                                         │
-│ CPU Model          │ 12th Gen Intel(R) Core(TM) i7-12700H             │
-│ Host RAM           │ 15.34 GiB                                        │
-└────────────────────┴──────────────────────────────────────────────────┘
-```
+llm-bench backends
 
-### 2. Run Single-GPU Inference Benchmark
-Run repeated benchmark runs with cold/warm-up exclusion and result export:
-```bash
-llm-bench run \
+# Run an offline single-GPU benchmark from YAML config
+llm-bench run --config experiments/v2/configs/precision_fp16.yaml --output results/fp16.json --output-csv results/fp16_runs.csv
+
+# Run an input/output length sweep
+llm-bench sweep --config experiments/v1/sweep_config.yaml
+
+# Run a concurrent HTTP serving benchmark (closed-loop or open-loop)
+llm-bench serve-bench \
+  --endpoint http://127.0.0.1:8000 \
   --model Qwen/Qwen2.5-0.5B \
-  --prompt "Explain Linux virtual memory in simple terms." \
-  --runs 5 \
-  --warmup-runs 1 \
-  --max-new-tokens 64 \
-  --precision float16 \
-  --output results/qwen_0.5b.json \
-  --output-csv results/qwen_0.5b_runs.csv
-```
+  --mode closed-loop \
+  --concurrency 4 \
+  --num-requests 100 \
+  --output results/serve_c4.json \
+  --output-csv results/serve_c4_requests.csv \
+  --telemetry-csv results/serve_c4_telemetry.csv
 
-### 3. Workload Sweeps (Input vs. Output Lengths)
-Sweep across multiple prompt lengths and generation targets to generate a throughput/TTFT scaling matrix:
-```bash
-llm-bench sweep \
-  --model Qwen/Qwen2.5-0.5B \
-  --prompt-lengths 32,128,256 \
-  --output-lengths 32,64 \
-  --runs 3 \
-  --warmup-runs 1 \
-  --output-dir results/sweep
-```
-
-### 4. Compare Benchmark Results
-Compare exported JSON benchmark files:
-```bash
-llm-bench compare "results/experiments/*.json" --output-csv results/comparison.csv
+# Compare results (v1 & v2 compatible) and plot telemetry SVG
+llm-bench compare "experiments/v2/serving/closed_c*.json" --output-csv results/compare.csv
+llm-bench plot experiments/v2/serving/closed_c4.json --output results/telemetry.svg
 ```
 
 ---
 
-## Benchmark Methodology & Metric Units
+## Supported Backend Matrix (Validated on Local Host)
 
-- **Binary Units (GiB / MiB):** Memory metrics calculated by dividing by $1024^3$ or $1024^2$ are explicitly reported in binary units ($GiB$ / $MiB$).
-- **TTFT (Time to First Token):** Measured from start of prefill pass to first token generation after GPU synchronization.
-- **Decode Throughput:** Calculated strictly over tokens $2 \dots N$ as $\frac{N_{output} - 1}{T_{decode}}$. When $N_{output} < 2$, recorded as `None`.
-- **TPOT (Time Per Output Token):** Mean duration per decoded token in milliseconds ($\frac{T_{decode}}{N_{output} - 1} \times 1000$).
-- **Cold vs. Warm Latency:** Initial model execution includes kernel JIT and memory allocation overhead. Warm-up iterations are strictly excluded from statistical summaries.
-
-See [docs/BENCHMARK_METHODOLOGY.md](docs/BENCHMARK_METHODOLOGY.md) for full formal derivations.
+| Backend | Offline | Serving Adapter | Local GTX 1650 Max-Q Status |
+| :--- | :--- | :--- | :--- |
+| **`transformers`** | Yes | Yes (`OpenAIServingAdapter`) | **Verified on GPU** (parity, sweeps, batching, live SSE serving) |
+| **`llamacpp`** | Yes | Yes (`LlamaCppServingAdapter`) | **Blocked locally** (`llama-cpp-python` & GGUF absent; mocked tests pass) |
+| **`vllm`** | Yes | Yes (`VLLMServingAdapter`) | **Blocked locally** (Python 3.15.2, 4 GiB VRAM, no Tensor Cores, `vllm` absent) |
 
 ---
 
-## Empirical Hardware Baseline (GTX 1650 Max-Q, 4 GiB VRAM)
+## Empirical Highlights (GTX 1650 Max-Q, `Qwen/Qwen2.5-0.5B`)
 
-Real-world benchmark validation conducted on NVIDIA GeForce GTX 1650 Max-Q (Turing TU117, SM 7.5):
-- **Model:** `Qwen/Qwen2.5-0.5B` (FP16)
-- **Decode Throughput:** ~56-57 tokens/sec
-- **Engine TTFT:** ~201 ms (32 prompt tokens) $\to$ ~803 ms (256 prompt tokens)
-- **Telemetry Overhead:** Background NVML memory sampling overhead is **< 1.0%** ($1.330\text{ s}$ vs. $1.317\text{ s}$).
-- **Precision Validation:** FP16 achieved 55.78 tok/s vs. 45.19 tok/s for BF16, empirically confirming that FP16 is optimal on Turing silicon without native hardware BF16 support.
-
-Full experimental data and analysis: [docs/EXPERIMENT_RESULTS.md](docs/EXPERIMENT_RESULTS.md).
+- **Offline Sweep (`n=5`):** Engine TTFT `~201 ms` (32/64 tok) $\to$ `1621.5 ms` (512 tok); decode throughput `50.74 tok/s` (`32/64`) $\to$ `43.98 tok/s` (`512/64`).
+- **Telemetry Overhead (5 interleaved pairs):** `1.4955 ± 0.0212 s` (ON) vs `1.4686 ± 0.0284 s` (OFF).
+- **Live GPU Serving (`100` req/level, `prompt=16, out=8`):** Serial GPU server saturates at `~2.8 req/s` (`~22.4 tok/s`), with P95 latency scaling from `0.374 s` (`c=1`) to `1.489 s` (`c=4`); open-loop Poisson at `6.0 req/s` drops `53.3%` (`16/30`) under `max_pending=4`.
 
 ---
 
-## Project Documentation
+## Documentation Index
 
-- [docs/SPEC.md](docs/SPEC.md): Engineering specifications and JSON schema contracts.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Component diagrams, backend abstractions, and telemetry lifecycles.
-- [docs/BENCHMARK_METHODOLOGY.md](docs/BENCHMARK_METHODOLOGY.md): Measurement boundaries and metric definitions.
-- [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md): GPU compatibility, VRAM constraints, and backend feasibility.
-- [docs/TEST_PLAN.md](docs/TEST_PLAN.md): Test matrix, quality gates, and automated test coverage.
-- [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): Milestone dependencies through v2.0.0.
-- [docs/EXPERIMENT_RESULTS.md](docs/EXPERIMENT_RESULTS.md): Real GPU benchmark data, sweeps, and telemetry overhead analysis.
-
----
-
-## License
-
-MIT License. See [LICENSE](LICENSE) for details.
+- [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md): Complete v2.0.0 engineering summary.
+- [docs/V1_VALIDATION.md](docs/V1_VALIDATION.md) & [docs/V2_VALIDATION.md](docs/V2_VALIDATION.md): Verification evidence and blockers.
+- [docs/EXPERIMENT_RESULTS.md](docs/EXPERIMENT_RESULTS.md): Full offline, batching, serving, and telemetry data.
+- [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md): Exact reproduction commands and pinned versions.
+- [docs/SPEC.md](docs/SPEC.md) & [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Schemas and module architecture.
+- [docs/BENCHMARK_METHODOLOGY.md](docs/BENCHMARK_METHODOLOGY.md): Metric definitions and percentile methodology.
+- [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md): Hardware constraints and external validation recipes.
+- [CHANGELOG.md](CHANGELOG.md): Release changelog.

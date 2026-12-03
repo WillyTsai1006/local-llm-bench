@@ -1,26 +1,33 @@
 # Changelog
 
-All notable changes to `local-llm-bench` will be documented in this file.
+All notable changes to `local-llm-bench` are documented in this file.
 
-## [1.0.0] - 2026-11-25
+## [2.0.0] - 2026-12-03
 
 ### Added
-- **Core Architecture & Engine:**
-  - Pluggable backend interface (`BaseInferenceBackend`) with capability reporting, cleanly separating harness logic from inference engines.
-  - Full Hugging Face Transformers backend (`TransformersBackend`) with offline mode enforcement (`--local-files-only`), custom precision (`float16`, `bfloat16`, `float32`), and device targeting.
-  - Formal Pydantic versioned result schema contract `BenchmarkResultV1` (`schema_version: "1.0.0"`) with full experiment provenance (git commit, system hardware, software versions, run metadata).
-  - Explicit EOS policies: fixed-length generation (`--ignore-eos`) and natural completion (`--natural-eos`).
-  - Synthetic controlled prompt token length generation via `--prompt-tokens`.
-  - Comprehensive metrics: Time to First Token (TTFT), Decode Latency, End-to-End Latency, Decode Throughput, End-to-End Token Throughput, and Time Per Output Token (TPOT).
-  - Graceful edge-case handling for 0 and 1 output tokens (reporting `None` rather than fabricated values).
-  - Dual memory tracking: PyTorch Peak Allocated/Reserved GiB and NVML sampled peak device memory GiB with baseline tracking.
-- **CLI Commands:**
-  - `llm-bench system`: Environment inspection (OS, CPU, Host RAM, Python, PyTorch, CUDA, Driver, GPU name, compute capability, VRAM in GiB).
-  - `llm-bench run`: Single-GPU inference benchmark supporting warm-up runs, JSON export (`--output`), and CSV run logging (`--output-csv`).
-  - `llm-bench sweep`: Grid sweep over prompt sequence lengths and output sequence lengths with summary table and CSV export.
-  - `llm-bench compare`: Multi-model and multi-run comparison across JSON result files with tabular reporting and CSV export.
-- **Testing & Quality Assurance:**
-  - Comprehensive pytest suite covering config validation, metric formulas, statistical aggregations, schema serialization round-trips, CLI commands, and GPU integration checks.
-- **Empirical Validation & Documentation:**
-  - Real-world GPU benchmarks on NVIDIA GeForce GTX 1650 Max-Q (4 GiB VRAM) validating sequence length sweeps, telemetry overhead (< 1%), and FP16 vs. BF16 performance differences.
-  - Complete architecture, specification, methodology, and hardware feasibility documentation in `docs/`.
+- **Backend Registry & Multi-Backend Integrations:**
+  - `BackendRegistry` with capability discovery and `llm-bench backends` CLI command.
+  - Distinct `BaseInferenceBackend` (offline) and `BaseServingAdapter` (HTTP serving) interfaces.
+  - `LlamaCppBackend` + `LlamaCppServingAdapter` for GGUF loading, `n_ctx`, `n_gpu_layers`, and runtime CUDA offload verification.
+  - `VLLMBackend` + `VLLMServingAdapter` with Python/CUDA/GPU compute capability/Tensor Core/VRAM compatibility gating.
+- **HTTP Serving Benchmark Engine (`llm-bench serve-bench`):**
+  - Asynchronous `httpx2` streaming (`SSEParser`) and non-streaming OpenAI-compatible client.
+  - Strict distinction of `first_chunk_latency_s`, `client_ttft_s`, `inter_chunk_latency_ms`, `tpot_ms`, and `usage`-based vs estimated token counts.
+  - Closed-loop virtual user runner and open-loop (`constant` / seeded `poisson`) arrival-rate runner with bounded pending queue (`--max-pending`) and explicit `dropped_overload` / error classification (`timeout`, `http_429`, `http_4xx`, `http_5xx`, `connection_error`, `parse_error`, `cancelled`).
+  - Built-in `LocalOpenAIServer` (`mock` and live GPU streaming `transformers` modes).
+- **Advanced System Telemetry (`SystemTelemetryMonitor`):**
+  - Timestamped NVML sensors (VRAM, GPU util, power W, temperature °C, SM/memory clocks) and Linux `/proc` sensors (host CPU %, RAM GiB, process RSS MiB).
+  - Strict `--remote` telemetry guard preventing local GPU metrics from being reported as remote server metrics.
+- **v2.0 Schema, Migration & SVG Charts:**
+  - `BenchmarkResultV2` (`schema_version: "2.0.0"`), explicit `migrate_v1_to_v2`, and `llm-bench plot` SVG chart generation.
+  - Static batching (`--batch-size`) and YAML/JSON `--config` loading in `llm-bench run` and `sweep`.
+
+### Fixed (v1.0 Correctness Gate)
+- Replaced deprecated `torch_dtype` with `dtype` in `TransformersBackend`.
+- Pre-allocated attention mask buffer and deferred GPU-to-CPU token extraction outside the timed decode loop when `ignore_eos=True`.
+- Added `max_position_embeddings` context length validation and zero/single-token metric semantics (`None` when `< 2` tokens).
+- Wrapped inference telemetry in `try...finally` to ensure monitor threads and NVML shutdown cleanly on exceptions.
+- Fixed `comparator.py` and `result.py` to inspect measured warm runs instead of the cold run for workload metadata.
+
+## [1.0.0] - 2026-11-25
+- Initial v1.0 single-GPU offline benchmarking release (`system`, `run`, `sweep`, `compare`).
