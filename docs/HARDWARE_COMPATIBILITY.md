@@ -11,11 +11,11 @@
 
 ## 2. Backend Validation Matrix
 
-| Backend | Implemented | Unit / Protocol Tested | Hardware-Validated (GTX 1650 Max-Q) | Notes & Exact Status |
+| Backend | Implemented | Unit / Protocol Tested | Hardware-Validated | Notes & Exact Status |
 | :--- | :---: | :---: | :---: | :--- |
-| **`transformers`** (`5.24.0`) | Yes | Yes | **Yes** (Offline + Serving) | Parity (`batch=1,2`), 3-architecture cross-model comparison, and live SSE serving verified. |
-| **`llamacpp`** (`0.4.9+cu132`) | Yes | Yes | **Yes** (CPU + CUDA + `llama_cpp.server`) | Validated in isolated Python 3.12 venv `.validation_envs/llamacpp` with CUDA 13.2 user-space runtime (`libggml-cuda.so`), `Q4_K_M` CPU/CUDA, `FP16` CUDA, and `llama_cpp.server` SSE serving. |
-| **`vllm`** | Yes | Yes (compat + adapter) | **Blocked locally** | Blocked by 4.00 GiB VRAM, TU117 lacking Tensor Cores, and `.venv` Python `3.15.2`; external RTX 5060 procedure below. |
+| **`transformers`** (`5.22.2` / `5.24.0`) | Yes | Yes | **Yes** (GTX 1650 Max-Q & RTX 5060) | Parity (`batch=1,2`), 3-architecture cross-model comparison, and live SSE serving verified on both GPUs. |
+| **`llamacpp`** (`0.4.9+cu132`) | Yes | Yes | **Yes** (GTX 1650 Max-Q: CPU + CUDA + `llama_cpp.server`) | Validated in isolated Python 3.12 venv `.validation_envs/llamacpp` with CUDA 13.2 user-space runtime (`libggml-cuda.so`), `Q4_K_M` CPU/CUDA, `FP16` CUDA, and compliant `llama_cpp.server` SSE serving. |
+| **`vllm`** (`0.34.0`) | Yes | Yes | **Yes** (RTX 5060 Blackwell `sm_120`, WSL2 Ubuntu 24.04) | Validated in `.validation_envs/vllm` (`Python 3.12.16`, `torch==2.14.0+cu130`, `FLASH_ATTN` FlashAttention v2): offline, `vllm serve` SSE + cancellation, closed-loop `c=1,2,4,8` (`1,654.72 tok/s`), open-loop Poisson (`2,281.11 tok/s` peak), and `test_vllm_real_execution PASSED`. Blocked on GTX 1650 Max-Q (`4 GiB` VRAM, no Tensor Cores). |
 
 ---
 
@@ -38,11 +38,10 @@ export LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB:${LD_LIBRARY_PATH:-}"
 
 ---
 
-## 4. Version-Pinned vLLM External Validation Procedure (RTX 5060 Laptop GPU)
+## 4. Validated `vLLM` Setup (RTX 5060 Laptop GPU, Blackwell `sm_120`, WSL2 Ubuntu 24.04)
 
-See the complete standalone procedure, exact published package pins vs. upstream minimum/range bounds, closed-loop `1, 2, 4, 8` and open-loop sweeps, and artifact import workflow in **[docs/VLLM_RTX5060_VALIDATION.md](VLLM_RTX5060_VALIDATION.md)**.
-
-Summary of verified upstream targets (`vllm==0.34.0`, published `2026-11-16`):
-- **Target Hardware:** NVIDIA RTX 5060 Laptop GPU (`8 GiB` VRAM, Blackwell `sm_120`), WSL2 Ubuntu 24.04 or Linux.
-- **Minimum Host Constraints (not exact pins):** Windows/Linux NVIDIA Driver `>= 580.65.06` (for CUDA `13.0`), Python `>= 3.11, < 3.15` (use `3.12`), disk `>= 20 GiB` free.
-- **Exact Package Pins (`cu130` stack):** `vllm==0.34.0`, `torch==2.14.0` (`+cu130`), `torchaudio==2.11.0`, `torchvision==0.29.0`, `flashinfer-python==0.7.3`, `nvidia-cutlass-dsl[cu13]==4.8.0`.
+Validated end-to-end on **NVIDIA GeForce RTX 5060 Laptop GPU** (`8151 MiB` VRAM, Blackwell `sm_120`, Windows Driver `591.91`, CUDA `13.1` compat, WSL2 Ubuntu `24.04.5 LTS`):
+- **Python Header Requirement for Triton JIT:** Ubuntu 24.04 system `/usr/bin/python3` lacks `Python.h`, which causes Triton's `CudaUtils` JIT compilation to fail unless `uv python install 3.12` (user-space CPython `3.12.16` bundling `include/python3.12/Python.h`) is used.
+- **Exact Verified Stack (`.validation_envs/vllm`):** `vllm==0.34.0`, `torch==2.14.0+cu130`, `torchaudio==2.11.0+cu130`, `torchvision==0.29.0+cu130`, `flashinfer-python==0.7.3`, `nvidia-cutlass-dsl[cu13]==4.8.0`, `transformers==5.22.2`, `triton==3.8.0`. Attention backend: **`FLASH_ATTN` (FlashAttention v2)**.
+- **Safe Laptop VRAM Setting:** Use `--gpu-memory-utilization 0.60` (`4.78 GiB` target, leaving >2 GiB headroom for Windows DWM / WSL2).
+- See full procedure, commands, and results in **[docs/VLLM_RTX5060_VALIDATION.md](VLLM_RTX5060_VALIDATION.md)** and **[experiments/v2/vllm_rtx5060/ANALYSIS.md](../experiments/v2/vllm_rtx5060/ANALYSIS.md)**.

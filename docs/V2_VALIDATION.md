@@ -77,5 +77,27 @@
 
 ---
 
-## 5. External `vLLM` Validation Handoff
-Real `vLLM` execution remains blocked on this GTX 1650 Max-Q host. Complete hardware prerequisites, exact version-pinned `vllm==0.34.0` + `torch==2.14.0+cu130` installation steps, closed/open-loop sweeps, and artifact import instructions are provided in [docs/VLLM_RTX5060_VALIDATION.md](VLLM_RTX5060_VALIDATION.md).
+## 5. RTX 5060 Blackwell (`sm_120`) `vLLM` & Same-GPU Cross-Backend Validation (Completed)
+
+Executed in WSL2 Ubuntu `24.04.5 LTS` on **NVIDIA GeForce RTX 5060 Laptop GPU** (`8151 MiB` VRAM, Blackwell `sm_120`, Driver `591.91`, CUDA `13.1` compat) in `.validation_envs/vllm` (`Python 3.12.16`, `vllm==0.34.0`, `torch==2.14.0+cu130`, `flashinfer-python==0.7.3`, `nvidia-cutlass-dsl==4.8.0`, `transformers==5.22.2`, `FLASH_ATTN` FlashAttention v2 backend):
+
+- **Full Test Suite (`pytest -v tests/`):** **`51 passed, 1 skipped, 0 failed`** (`test_vllm_real_execution PASSED`, `test_gpu_manual_decode_matches_hf_generate_token_ids PASSED`, `test_gpu_end_to_end_serving_server_and_telemetry PASSED`; only `test_llamacpp_real_execution` skipped because `llama_cpp` is not installed in `.validation_envs/vllm`).
+- **Clean Wheel Check (`.validation_envs/clean_pkg`, Python `3.12.16`):** `local_llm_bench-2.0.0-py3-none-any.whl` (`55,746` bytes) + 22 base packages passed `pip check` and CLI smoke tests (`--help`, `system`, `backends`, `compare`).
+- **Matched Same-GPU Comparison (`Qwen/Qwen2.5-0.5B-Instruct`, rev `7ae557604adf67be50417f59c2c2f167def9a775`, FP16, `ignore_eos=True`):**
+
+| Workload | Backend / Config | Mode | Compliance | Output / E2E Thr (tok/s) | TTFT Mean (ms) | E2E P50 / P95 / P99 (s) | GPU Util Mean (%) |
+| :--- | :--- | :---: | :---: |---:|---:|---:|---:|
+| Offline `64/64`, `n=5` | `Transformers` (`FP16`) | offline | `5/5` (`64` tok) | `56.26` dec / `56.17` e2e | `19.61` | `1.140` mean | — |
+| Offline `64/64`, `n=5` | `vLLM 0.34.0` (`FP16`, eager) | offline | `5/5` (`64` tok) | `71.78` e2e | N/A | `0.893` mean | — |
+| Serving `32/32`, `n=100`, `c=1` | `Transformers` (`LocalOpenAIServer`) | serving | `100/100` | `47.95` (`1.50 req/s`) | `26.36` | `0.661 / 0.740 / 0.788` | `26.8%` |
+| Serving `32/32`, `n=100`, `c=8` | `Transformers` (`LocalOpenAIServer`) | serving | `100/100` | `37.72` (`1.18 req/s`) | `5679.41` | `6.609 / 8.451 / 9.518` | `23.7%` |
+| Serving `32/32`, `n=100`, `c=1` | `vLLM 0.34.0` (`vllm serve`) | serving | `100/100` | `171.86` (`5.37 req/s`) | `14.06` | `0.131 / 0.144 / 2.091` | `75.2%` |
+| Serving `32/32`, `n=100`, `c=2` | `vLLM 0.34.0` (`vllm serve`) | serving | `100/100` | `329.93` (`10.31 req/s`) | `23.29` | `0.138 / 0.591 / 0.676` | `91.5%` |
+| Serving `32/32`, `n=100`, `c=4` | `vLLM 0.34.0` (`vllm serve`) | serving | `100/100` | `901.94` (`28.19 req/s`) | `21.94` | `0.137 / 0.143 / 0.224` | `83.8%` |
+| Serving `32/32`, `n=100`, `c=8` | `vLLM 0.34.0` (`vllm serve`) | serving | `100/100` | **`1654.72`** (`51.71 req/s`) | `25.20` | `0.146 / 0.166 / 0.166` | `79.7%` |
+| Open-Loop `r=15`, `max_p=64` | `vLLM 0.34.0` (`poisson`) | serving | `100/100` (`0` drop) | `483.64` (`15.11 req/s`) | `804.07` | `0.360 / 2.887 / 3.012` | `48.8%` |
+| Open-Loop `r=40`, `max_p=64` | `vLLM 0.34.0` (`poisson`) | serving | `100/100` (`0` drop) | `1247.38` (`38.98 req/s`) | `32.10` | `0.166 / 0.331 / 0.377` | `83.1%` |
+| Open-Loop `r=60`, `max_p=16` | `vLLM 0.34.0` (`poisson`) | serving | `94/94` (`6` drop) | `1713.58` (`53.55 req/s`) | `21.17` | `0.166 / 0.187 / 0.193` | `73.9%` |
+| Open-Loop `r=150`, `max_p=16` | `vLLM 0.34.0` (`poisson`) | serving | `56/56` (`44` drop) | **`2281.11`** (`71.28 req/s`) | `24.39` | `0.171 / 0.188 / 0.191` | `65.1%` |
+
+Complete artifacts, telemetry CSVs, SVG charts, and analysis live under [experiments/v2/vllm_rtx5060/ANALYSIS.md](../experiments/v2/vllm_rtx5060/ANALYSIS.md) and [docs/VLLM_RTX5060_VALIDATION.md](VLLM_RTX5060_VALIDATION.md).

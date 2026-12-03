@@ -1,8 +1,9 @@
-# External vLLM Validation Procedure — NVIDIA RTX 5060 Laptop GPU (Blackwell `sm_120`)
+# vLLM Validation Procedure & Verified Results — NVIDIA RTX 5060 Laptop GPU (Blackwell `sm_120`)
 
-**Verified Upstream Target:** `vllm==0.34.0` (published `2026-11-16`, verified against PyPI JSON API and GitHub Release `v0.34.0` on `2026-12-03`).  
-**Target Hardware:** NVIDIA GeForce RTX 5060 Laptop GPU (`8 GiB` GDDR7 VRAM, Blackwell `sm_120`, Tensor Cores present).  
-**Target Environment:** Windows 11 WSL2 (Ubuntu 24.04 LTS x86_64) or native Ubuntu 24.04 Linux.
+**Validation Status:** **COMPLETED & PASSED (`2026-12-03`)**  
+**Verified Stack:** `vllm==0.34.0`, `torch==2.14.0+cu130`, `torchaudio==2.11.0+cu130`, `torchvision==0.29.0+cu130`, `flashinfer-python==0.7.3`, `nvidia-cutlass-dsl[cu13]==4.8.0`, `transformers==5.22.2`, `triton==3.8.0` in `.validation_envs/vllm` (user-space `uv` Python `3.12.16` with `Python.h`).  
+**Validated Hardware:** NVIDIA GeForce RTX 5060 Laptop GPU (`8151 MiB` GDDR7 VRAM, Blackwell `sm_120`, compute capability `12.0`, Windows Driver `591.91`, CUDA `13.1` compat, WSL2 Ubuntu `24.04.5 LTS`).  
+**Artifacts & Analysis:** [experiments/v2/vllm_rtx5060/ANALYSIS.md](../experiments/v2/vllm_rtx5060/ANALYSIS.md) | [experiments/v2/vllm_rtx5060/reproduce_rtx5060.sh](../experiments/v2/vllm_rtx5060/reproduce_rtx5060.sh) | [experiments/v2/vllm_rtx5060/requirements_freeze.txt](../experiments/v2/vllm_rtx5060/requirements_freeze.txt)
 
 > [!IMPORTANT]
 > **Constraints vs. Exact Pins:** NVIDIA host driver versions, Python compatibility ranges, and upstream `requires_dist` bounds marked with `>=` or `<` are **minimum/range constraints**, **not** exact dependency pins. Exact package pins (`==`) below reflect the published `vllm==0.34.0` wheel dependency graph and `cu130` index verified upstream.
@@ -93,7 +94,11 @@ llm-bench backends
 ```
 
 > [!NOTE]
-> In `vllm==0.34.0`, Extensible KV Cache is enabled by default (`gpu_memory_utilization` defaults to `1.0`) and default PagedAttention block size is `64`. On an `8 GiB` Windows laptop GPU shared with Windows DWM and WSL2 overhead, pass `--gpu-memory-utilization 0.80` to `vllm serve` to avoid host display memory pressure.
+> **Verified RTX 5060 WSL2 Findings:**
+> 1. Ubuntu 24.04 system `/usr/bin/python3` lacks `Python.h`, which breaks Triton's `CudaUtils` JIT compilation. Use `uv python install 3.12` + `uv venv .validation_envs/vllm --python 3.12 --python-preference only-managed --seed` so user-space CPython `3.12.16` provides `Python.h` without installing system packages.
+> 2. Windows DWM consumes `~1.1–1.5 GiB` of the `8151 MiB` VRAM on laptop GPUs. Use **`--gpu-memory-utilization 0.60`** (`4.78 GiB` budget → `3.19 GiB` KV cache / `278,528` tokens) instead of `0.80` for safe headroom.
+> 3. Runtime attention backend selected on Blackwell `sm_120`: **`FLASH_ATTN` (FlashAttention v2)**.
+> 4. `llm-bench compare` exports CSV via `--output-csv` (not `--csv`).
 
 ---
 
@@ -256,7 +261,7 @@ llm-bench compare \
   experiments/v2/vllm_rtx5060/serve_vllm_c2.json \
   experiments/v2/vllm_rtx5060/serve_vllm_c4.json \
   experiments/v2/vllm_rtx5060/serve_vllm_c8.json \
-  --csv experiments/v2/vllm_rtx5060/vllm_serving_sweep.csv
+  --output-csv experiments/v2/vllm_rtx5060/vllm_serving_sweep.csv
 
 # 2. Plot telemetry timeline chart for concurrency=8
 llm-bench plot experiments/v2/vllm_rtx5060/serve_vllm_c8.json \

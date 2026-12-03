@@ -1,9 +1,10 @@
 # Reproducibility Guide
 
 ## 1. Verified Environments
-- **Primary Environment (`.venv`):** Fedora Linux, Python `3.15.2`, PyTorch `2.15.0+cu132`, Transformers `5.24.0`, Driver `620.73.04`, GTX 1650 Max-Q (`4096 MiB` VRAM, `sm_75`).
-- **Isolated `llama.cpp` Environment (`.validation_envs/llamacpp`):** Python `3.12.15`, `llama-cpp-python==0.4.9+cu132`, `nvidia-cuda-runtime==13.2.86`, `nvidia-cublas==13.4.1.3`.
-- **Clean Base Package Check (`.validation_envs/clean_pkg`):** Python `3.12.15`, `local_llm_bench-2.0.0-py3-none-any.whl` + PyPI base dependencies only.
+- **RTX 5060 `vLLM` + `Transformers` Environment (`.validation_envs/vllm`):** WSL2 Ubuntu `24.04.5 LTS` (`Linux 6.18.58.1-microsoft-standard-WSL2`), NVIDIA GeForce RTX 5060 Laptop GPU (`8151 MiB` VRAM, Blackwell `sm_120`), Windows Driver `591.91` (`CUDA 13.1` compat), user-space `uv` Python `3.12.16` (with `Python.h`), `vllm==0.34.0`, `torch==2.14.0+cu130`, `torchaudio==2.11.0+cu130`, `torchvision==0.29.0+cu130`, `flashinfer-python==0.7.3`, `nvidia-cutlass-dsl==4.8.0`, `transformers==5.22.2`. Exact freeze: `experiments/v2/vllm_rtx5060/requirements_freeze.txt`.
+- **Fedora Primary Environment (`.venv`):** Fedora Linux, Python `3.15.2`, PyTorch `2.15.0+cu132`, Transformers `5.24.0`, Driver `620.73.04`, GTX 1650 Max-Q (`4096 MiB` VRAM, `sm_75`).
+- **Fedora Isolated `llama.cpp` Environment (`.validation_envs/llamacpp`):** Python `3.12.15`, `llama-cpp-python==0.4.9+cu132`, `nvidia-cuda-runtime==13.2.86`, `nvidia-cublas==13.4.1.3`.
+- **Clean Base Package Check (`.validation_envs/clean_pkg`):** Python `3.12.16` (WSL2) & `3.12.15` (Fedora), `local_llm_bench-2.0.0-py3-none-any.whl` + PyPI base dependencies only.
 
 ## 2. Cached Models & Revisions
 - `Qwen/Qwen2.5-0.5B`: `060db6499f32faf8b98477b0a26969ef7d8b9987`
@@ -34,7 +35,12 @@ LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB" .validation_envs/llamacpp/bin/llm-bench r
 LD_LIBRARY_PATH="$CUDA_LIB:$LLAMA_LIB" .validation_envs/llamacpp/bin/llm-bench run --backend llamacpp --device cuda --model .validation_envs/models/qwen2.5-0.5b-instruct-q4_k_m.gguf --prompt-tokens 64 --max-new-tokens 64 --runs 5 --warmup-runs 1 --output results/llamacpp_q4km.json
 ```
 
-### v1 & v2 Sweeps & Live Serving
+### RTX 5060 vLLM + Transformers Validation Reproduction
+```bash
+bash experiments/v2/vllm_rtx5060/reproduce_rtx5060.sh
+```
+
+### v1 & v2 Sweeps & Live Serving (Fedora GTX 1650)
 ```bash
 .venv/bin/python src/llm_bench/cli.py sweep --config experiments/v1/sweep_config.yaml
 .venv/bin/python src/llm_bench/cli.py sweep --config experiments/v2/configs/offline_output_sweep.yaml

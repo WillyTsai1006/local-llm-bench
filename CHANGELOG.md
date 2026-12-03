@@ -5,6 +5,12 @@ All notable changes to `local-llm-bench` are documented in this file.
 ## [2.0.0] - 2026-12-03
 
 ### Added
+- **Final RTX 5060 Blackwell (`sm_120`) vLLM Validation & Release Candidate Hardening:**
+  - Validated `vllm==0.34.0` + `torch==2.14.0+cu130` end-to-end on RTX 5060 Laptop GPU (WSL2 Ubuntu 24.04): offline fixed-length & natural-EOS inference, `vllm serve` SSE streaming + cancellation, closed-loop concurrency sweep (`c=1,2,4,8`, 100 reqs/level, up to `1,654.72 tok/s`), open-loop Poisson experiments (`15, 40, 60, 150 req/s`, peak `2,281.11 tok/s` with bounded backpressure drops), and matched same-GPU `Transformers` vs. `vLLM` comparison (`experiments/v2/vllm_rtx5060/`).
+  - Fixed `VLLMBackend.generate()` to honor `fixed_prompt_tokens` via `TokensPrompt`, record `resolved_model_revision`, safely clamp `gpu_memory_utilization` against free VRAM, and cleanly terminate `EngineCore` on `shutdown()`.
+  - Exposed `--model-revision` and `--gpu-memory-utilization` on `llm-bench run`, aligned `tokenizer_revision` with `model_revision`, and added `model_revision` support to `LocalOpenAIServer`.
+  - Distinguished `weight_precision` vs. `compute_precision` in `ExperimentMetadata` / `benchmark.py`, added `FP16`/`FP32` recognition to `infer_gguf_quantization`, and updated `comparator.py` to warn on mixed weight quantizations (`Q4_K_M` vs. `float16`) and mixed GPUs (`GTX 1650` vs. `RTX 5060`).
+  - Implemented real GPU execution in `test_vllm_real_execution` (`51 passed, 1 skipped, 0 failed` on RTX 5060) and verified clean wheel build (`local_llm_bench-2.0.0-py3-none-any.whl`) + base-dependency install.
 - **Release Hardening & Audits:**
   - Added regression coverage in `tests/test_result.py` (missing file, corrupt JSON, invalid schema), `batch_size=2` token-ID parity and `cache.get_seq_length()` checks in `tests/test_v1_correctness.py`, and single-token streaming / deterministic constant open-loop checks in `tests/test_serving.py`.
   - Documented `torch.profiler` CUDA kernel traces for FP16/BF16 prefill and batched decode on TU117 in `docs/FINAL_AUDIT.md`, and external validation plans for `llama.cpp` and `vLLM` (including RTX 5060 `8 GiB` Blackwell `sm_120`) in `docs/HARDWARE_COMPATIBILITY.md`.

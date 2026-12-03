@@ -9,13 +9,13 @@
 - [x] PyTorch allocated/reserved GiB + exception-safe NVML device peak memory monitor
 - [x] Versioned `BenchmarkResultV1` schema (`1.0.0`), JSON & CSV export, SVG charts, and `docs/V1_VALIDATION.md`
 
-## v2.0.0 — Multi-Backend, HTTP Serving & Telemetry (Implemented on `v2-dev`)
+## v2.0.0 — Multi-Backend, HTTP Serving & Telemetry (Completed on `v2-dev`)
 - [x] Backend registry, capability descriptors, and `llm-bench backends` command
-- [x] `LlamaCppBackend` + `LlamaCppServingAdapter` (mocked unit tests pass; local hardware run blocked by missing `llama-cpp-python`/GGUF)
-- [x] `VLLMBackend` + `VLLMServingAdapter` (compatibility gating & adapter tests pass; local hardware run blocked by Python 3.15 / 4 GiB / no Tensor Cores / missing `vllm`)
-- [x] `llm-bench serve-bench` async HTTP client, incremental `SSEParser`, streaming/non-streaming modes, error/timeout classification
+- [x] `LlamaCppBackend` + `LlamaCppServingAdapter` (validated on Fedora GTX 1650 Max-Q CPU + CUDA + compliant `llama_cpp.server` SSE serving)
+- [x] `VLLMBackend` + `VLLMServingAdapter` (validated on RTX 5060 Blackwell `sm_120` with `vllm==0.34.0` + `torch==2.14.0+cu130`: offline, `vllm serve` SSE, closed/open-loop sweeps, and `test_vllm_real_execution PASSED`)
+- [x] `llm-bench serve-bench` async HTTP client, incremental `SSEParser`, streaming/non-streaming modes, error/timeout classification, and fixed-length workload compliance enforcement
 - [x] Closed-loop (virtual users) & open-loop (constant / seeded Poisson with bounded pending queue & drop tracking) workload generators
 - [x] Serving summary stats with P50, P90, P95, P99 and sample-size warnings
 - [x] Timestamped NVML + `/proc` `SystemTelemetryMonitor` with `--remote` safety guard
-- [x] `BenchmarkResultV2` (`2.0.0`), explicit `v1 -> v2` migration, mismatch detection in `compare`, and `llm-bench plot` SVG charts
-- [x] 41 passing automated tests + 2 explicitly skipped blocked hardware tests, real GPU serving experiments (`100` req/level), and complete documentation
+- [x] `BenchmarkResultV2` (`2.0.0`), explicit `v1 -> v2` migration, weight/compute precision separation, GPU/quantization mismatch detection in `compare`, and `llm-bench plot` SVG charts
+- [x] Full test suites (`51 passed, 1 skipped` on RTX 5060 incl. live vLLM & Transformers GPU tests; `48 passed, 2 skipped` on Fedora `.venv`; `8 passed, 1 skipped` on Fedora `llamacpp`), clean wheel build/install, and complete reproducibility artifacts
