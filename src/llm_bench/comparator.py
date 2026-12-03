@@ -3,53 +3,62 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
-from llm_bench.result import load_json
-from llm_bench.schemas import BenchmarkResultV1
+from llm_bench.result import load_result_any
+from llm_bench.schemas import BenchmarkResultV2
 
 console = Console()
 
 
-def _measured_runs(res: BenchmarkResultV1):
+def _measured_runs(res: BenchmarkResultV2):
     measured = [r for r in res.runs if not r.is_warmup and not r.is_cold]
     return measured if measured else res.runs
 
 
-def check_comparability(results: list[BenchmarkResultV1]) -> list[str]:
+def check_comparability(results: list[BenchmarkResultV2]) -> list[str]:
     warnings: list[str] = []
     if len(results) < 2:
         return warnings
 
-    prompt_tokens_set = set()
-    gen_tokens_set = set()
-    precisions_set = set()
-    ignore_eos_set = set()
-    batch_sizes_set = set()
-
-    for res in results:
-        mruns = _measured_runs(res)
-        if mruns:
-            prompt_tokens_set.add(mruns[0].prompt_tokens)
-            gen_tokens_set.add(mruns[0].generated_tokens)
-            batch_sizes_set.add(mruns[0].batch_size)
-        precisions_set.add(res.config.get("precision"))
-        ignore_eos_set.add(res.config.get("ignore_eos"))
-
-    if len(prompt_tokens_set) > 1 or len(gen_tokens_set) > 1:
+    modes = {r.mode for r in results}
+    if len(modes) > 1:
         warnings.append(
-            f"Workload token lengths differ across results (prompt_tokens={sorted(prompt_tokens_set)}, "
-            f"generated_tokens={sorted(gen_tokens_set)}). Latency and throughput are not directly equivalent."
+            f"Incompatible execution modes compared ({sorted(modes)}): offline engine latency and HTTP serving metrics are distinct."
         )
-    if len(precisions_set) > 1:
-        warnings.append(f"Mixed precisions detected: {sorted(str(p) for p in precisions_set)}.")
+
+    models = {r.workload.get("model") for r in results}
+    if len(models) > 1:
+        warnings.append(f"Multiple models compared: {sorted(str(m) for m in models)}.")
+
+    precisions = {r.workload.get("precision") for r in results if r.workload.get("precision") is not None}
+    if len(precisions) > 1:
+        warnings.append(f"Mixed precisions detected: {sorted(str(p) for p in precisions)}.")
+
+    ignore_eos_set = {r.workload.get("ignore_eos") for r in results if r.workload.get("ignore_eos") is not None}
     if len(ignore_eos_set) > 1:
         warnings.append("Mixed generation stopping policies (ignore_eos vs natural_eos) detected.")
-    if len(batch_sizes_set) > 1:
-        warnings.append(f"Mixed static batch sizes detected: {sorted(batch_sizes_set)}.")
+
+    prompt_lens = set()
+    gen_lens = set()
+    for res in results:
+        if res.mode == "offline":
+            mruns = _measured_runs(res)
+            if mruns:
+                prompt_lens.add(mruns[0].prompt_tokens)
+                gen_lens.add(mruns[0].generated_tokens)
+        else:
+            prompt_lens.add(res.workload.get("prompt_tokens"))
+            gen_lens.add(res.workload.get("max_new_tokens"))
+
+    if len(prompt_lens) > 1 or len(gen_lens) > 1:
+        warnings.append(
+            f"Workload token lengths differ (prompt_tokens={sorted(str(x) for x in prompt_lens)}, "
+            f"output_tokens={sorted(str(x) for x in gen_lens)})."
+        )
 
     return warnings
 
 
-def compare_results(paths: list[str], sort_by: str = "decode_throughput") -> list[BenchmarkResultV1]:
+def compare_results(paths: list[str], sort_by: str = "decode_throughput") -> list[BenchmarkResultV2]:
     resolved_paths: list[Path] = []
     for p in paths:
         if any(char in p for char in ["*", "?", "["]):
@@ -65,16 +74,16 @@ def compare_results(paths: list[str], sort_by: str = "decode_throughput") -> lis
     if not resolved_paths:
         raise ValueError(f"No valid JSON benchmark files found for paths: {paths}")
 
-    loaded_results: list[BenchmarkResultV1] = []
+    loaded_results: list[BenchmarkResultV2] = []
     for p in resolved_paths:
         try:
-            res = load_json(str(p))
+            res = load_result_any(str(p))
             loaded_results.append(res)
         except Exception as e:
             console.print(f"[yellow]Warning: Could not load {p}: {e}[/yellow]")
 
     if not loaded_results:
-        raise ValueError("Could not parse any valid BenchmarkResultV1 results.")
+        raise ValueError("Could not parse any valid BenchmarkResultV1/V2 results.")
 
     for w in check_comparability(loaded_results):
         console.print(f"[bold yellow]Comparability Warning: {w}[/bold yellow]")
@@ -82,45 +91,46 @@ def compare_results(paths: list[str], sort_by: str = "decode_throughput") -> lis
     return loaded_results
 
 
-def render_comparison_table(results: list[BenchmarkResultV1]) -> Table:
-    table = Table(title="Model Benchmark Comparison")
-    table.add_column("Benchmark ID / Model", style="cyan")
-    table.add_column("Precision", style="magenta")
-    table.add_column("Batch")
+def render_comparison_table(results: list[BenchmarkResultV2]) -> Table:
+    table = Table(title="Benchmark Comparison (v1 & v2 Compatible)")
+    table.add_column("Model", style="cyan")
+    table.add_column("Mode", no_wrap=True)
+    table.add_column("Backend", no_wrap=True)
+    table.add_column("Prec/Batch")
     table.add_column("Tokens (In/Out)")
     table.add_column("TTFT (ms)")
-    table.add_column("Decode (tok/s)", style="green")
-    table.add_column("E2E (tok/s)")
-    table.add_column("TPOT (ms)")
-    table.add_column("Peak Alloc (GiB)")
-    table.add_column("NVML Peak (GiB)")
+    table.add_column("Thr (tok/s)", style="green")
+    table.add_column("E2E Mean / P95 (s)")
+    table.add_column("Mem Peak (GiB)")
 
     for res in results:
-        model_name = res.config.get("model", "unknown").split("/")[-1]
-        precision = res.config.get("precision", "fp16")
-        batch_size = res.config.get("batch_size", 1)
-        mruns = _measured_runs(res)
-        prompt_tok = mruns[0].prompt_tokens if mruns else 0
-        gen_tok = mruns[0].generated_tokens if mruns else 0
-
-        ttft_str = f"{res.summary.ttft_s.mean * 1000.0:.2f}" if res.summary.ttft_s else "N/A"
-        dec_thr_str = f"{res.summary.decode_throughput_tok_s.mean:.2f}" if res.summary.decode_throughput_tok_s else "N/A"
-        e2e_thr_str = f"{res.summary.e2e_throughput_tok_s.mean:.2f}" if res.summary.e2e_throughput_tok_s else "N/A"
-        tpot_str = f"{res.summary.tpot_ms.mean:.2f}" if res.summary.tpot_ms else "N/A"
-        alloc_str = f"{res.summary.pytorch_peak_allocated_gib:.2f}" if res.summary.pytorch_peak_allocated_gib is not None else "N/A"
-        nvml_str = f"{res.summary.nvml_peak_used_gib:.2f}" if res.summary.nvml_peak_used_gib is not None else "N/A"
-
-        table.add_row(
-            model_name,
-            precision,
-            str(batch_size),
-            f"{prompt_tok} / {gen_tok}",
-            ttft_str,
-            dec_thr_str,
-            e2e_thr_str,
-            tpot_str,
-            alloc_str,
-            nvml_str,
-        )
+        model_name = str(res.workload.get("model", "unknown")).split("/")[-1]
+        if res.mode == "offline" and res.offline_summary is not None:
+            s = res.offline_summary
+            prec = str(res.workload.get("precision", "fp16"))
+            batch = res.workload.get("batch_size", 1)
+            mruns = _measured_runs(res)
+            p_tok = mruns[0].prompt_tokens if mruns else 0
+            g_tok = mruns[0].generated_tokens if mruns else 0
+            ttft_str = f"{s.ttft_s.mean * 1000.0:.2f}" if s.ttft_s else "N/A"
+            thr_str = f"{s.decode_throughput_tok_s.mean:.2f}" if s.decode_throughput_tok_s else "N/A"
+            e2e_str = f"{s.e2e_latency_s.mean:.3f} / {(s.e2e_latency_s.p95 or s.e2e_latency_s.max):.3f}"
+            mem_val = s.pytorch_peak_allocated_gib if s.pytorch_peak_allocated_gib is not None else s.nvml_peak_used_gib
+            mem_str = f"{mem_val:.2f}" if mem_val is not None else "N/A"
+            table.add_row(model_name, "offline", res.backend.name, f"{prec}/b{batch}", f"{p_tok}/{g_tok}", ttft_str, thr_str, e2e_str, mem_str)
+        elif res.mode == "serving" and res.serving_summary is not None:
+            s = res.serving_summary
+            conc = res.workload.get("concurrency") if res.workload.get("mode") == "closed-loop" else f"r={res.workload.get('arrival_rate')}"
+            p_tok = res.workload.get("prompt_tokens", 0)
+            g_tok = res.workload.get("max_new_tokens", 0)
+            ttft_str = f"{s.client_ttft_s.mean * 1000.0:.2f}" if s.client_ttft_s else "N/A"
+            thr_str = f"{s.aggregate_output_token_throughput_tok_s:.2f}"
+            e2e_str = f"{s.e2e_latency_s.mean:.3f} / {(s.e2e_latency_s.p95 or 0.0):.3f}" if s.e2e_latency_s else "N/A"
+            mem_str = (
+                f"{res.telemetry.gpu_memory_used_mib_stats['max'] / 1024.0:.2f}"
+                if (res.telemetry and res.telemetry.gpu_memory_used_mib_stats)
+                else "N/A"
+            )
+            table.add_row(model_name, "serving", res.backend.name, str(conc), f"{p_tok}/{g_tok}", ttft_str, thr_str, e2e_str, mem_str)
 
     return table

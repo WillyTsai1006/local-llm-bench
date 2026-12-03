@@ -15,9 +15,12 @@ def test_cli_help():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "system" in result.stdout
+    assert "backends" in result.stdout
     assert "run" in result.stdout
     assert "sweep" in result.stdout
     assert "compare" in result.stdout
+    assert "serve-bench" in result.stdout
+    assert "plot" in result.stdout
 
 
 def test_cli_invalid_params():

@@ -352,6 +352,69 @@ class TransformersBackend(BaseInferenceBackend):
         if self.device.startswith("cuda") and torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    def stream_generate(
+        self,
+        prompt: str,
+        max_new_tokens: int,
+        ignore_eos: bool = True,
+        temperature: float = 0.0,
+        top_p: float = 1.0,
+    ):
+        """Yield (token_id, decoded_piece, prompt_len) token-by-token for live SSE serving."""
+        if self.model is None or self.tokenizer is None:
+            raise RuntimeError("Model and tokenizer must be loaded before calling stream_generate().")
+        inputs = self._prepare_inputs(prompt, fixed_prompt_tokens=None, batch_size=1)
+        prompt_len = int(inputs["input_ids"].shape[1])
+        if max_new_tokens <= 0:
+            return
+
+        eos_id = self.tokenizer.eos_token_id
+        full_attention_mask = torch.ones(
+            (1, prompt_len + max_new_tokens),
+            device=self.device,
+            dtype=inputs["attention_mask"].dtype,
+        )
+        full_attention_mask[:, :prompt_len] = inputs["attention_mask"]
+
+        with torch.inference_mode():
+            outputs = self.model(
+                input_ids=inputs["input_ids"],
+                attention_mask=full_attention_mask[:, :prompt_len],
+                use_cache=True,
+            )
+            next_token = self._select_next_token(outputs.logits[:, -1, :], temperature, top_p)
+            tid = int(next_token[0, 0].item())
+            yield tid, self.tokenizer.decode([tid], skip_special_tokens=False), prompt_len
+
+            if not ignore_eos and eos_id is not None and tid == eos_id:
+                return
+
+            use_cache_attr = hasattr(outputs, "cache") and outputs.cache is not None
+            cache = outputs.cache if use_cache_attr else outputs.past_key_values
+            current_token = next_token
+
+            for step in range(max_new_tokens - 1):
+                cur_mask = full_attention_mask[:, : prompt_len + step + 1]
+                step_kwargs: dict[str, Any] = {
+                    "input_ids": current_token,
+                    "attention_mask": cur_mask,
+                    "use_cache": True,
+                }
+                if use_cache_attr:
+                    step_kwargs["cache"] = cache
+                else:
+                    step_kwargs["past_key_values"] = cache
+
+                outputs = self.model(**step_kwargs)
+                next_token = self._select_next_token(outputs.logits[:, -1, :], temperature, top_p)
+                tid = int(next_token[0, 0].item())
+                yield tid, self.tokenizer.decode([tid], skip_special_tokens=False), prompt_len
+
+                cache = outputs.cache if use_cache_attr else outputs.past_key_values
+                current_token = next_token
+                if not ignore_eos and eos_id is not None and tid == eos_id:
+                    return
+
 
 class OpenAIServingAdapter(BaseServingAdapter):
     """Default OpenAI-compatible HTTP serving payload builder."""

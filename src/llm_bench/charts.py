@@ -104,6 +104,42 @@ def save_line_chart_svg(
     return out
 
 
+def save_telemetry_timeline_svg(
+    output_path: str,
+    title: str,
+    elapsed_s: Sequence[float],
+    gpu_mem_mib: Sequence[float | None],
+    gpu_util_pct: Sequence[float | None],
+    gpu_power_w: Sequence[float | None],
+    gpu_temp_c: Sequence[float | None],
+) -> Path:
+    """Render a 2-series GPU telemetry timeline SVG (VRAM GiB or Util % & Power W)."""
+    series: list[dict] = []
+    if any(v is not None for v in gpu_util_pct):
+        pts = [(t, v) for t, v in zip(elapsed_s, gpu_util_pct) if v is not None]
+        series.append({"name": "GPU Util (%)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#2563eb"})
+    if any(v is not None for v in gpu_power_w):
+        pts = [(t, v) for t, v in zip(elapsed_s, gpu_power_w) if v is not None]
+        series.append({"name": "Power (W)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#dc2626"})
+    if any(v is not None for v in gpu_temp_c):
+        pts = [(t, v) for t, v in zip(elapsed_s, gpu_temp_c) if v is not None]
+        series.append({"name": "Temp (C)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#ea580c"})
+    if any(v is not None for v in gpu_mem_mib):
+        pts = [(t, v / 1024.0 * 100.0) for t, v in zip(elapsed_s, gpu_mem_mib) if v is not None]
+        series.append({"name": "VRAM Used (x0.01 GiB)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#16a34a"})
+
+    if not series:
+        raise ValueError("No valid telemetry samples to plot.")
+    return save_line_chart_svg(
+        output_path=output_path,
+        title=title,
+        x_label="Elapsed Time (s)",
+        y_label="Sensor Value",
+        series=series,
+    )
+
+
+
 def save_bar_chart_svg(
     output_path: str,
     title: str,
@@ -161,3 +197,39 @@ def save_bar_chart_svg(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
+
+
+def save_telemetry_timeline_svg(
+    output_path: str,
+    title: str,
+    elapsed_s: Sequence[float],
+    gpu_mem_mib: Sequence[float | None],
+    gpu_util_pct: Sequence[float | None],
+    gpu_power_w: Sequence[float | None],
+    gpu_temp_c: Sequence[float | None],
+) -> Path:
+    """Render a 2-series GPU telemetry timeline SVG (VRAM GiB or Util % & Power W)."""
+    series: list[dict] = []
+    if any(v is not None for v in gpu_util_pct):
+        pts = [(t, v) for t, v in zip(elapsed_s, gpu_util_pct) if v is not None]
+        series.append({"name": "GPU Util (%)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#2563eb"})
+    if any(v is not None for v in gpu_power_w):
+        pts = [(t, v) for t, v in zip(elapsed_s, gpu_power_w) if v is not None]
+        series.append({"name": "Power (W)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#dc2626"})
+    if any(v is not None for v in gpu_temp_c):
+        pts = [(t, v) for t, v in zip(elapsed_s, gpu_temp_c) if v is not None]
+        series.append({"name": "Temp (C)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#ea580c"})
+    if any(v is not None for v in gpu_mem_mib):
+        pts = [(t, v / 1024.0 * 100.0) for t, v in zip(elapsed_s, gpu_mem_mib) if v is not None]
+        series.append({"name": "VRAM Used (x0.01 GiB)", "x": [p[0] for p in pts], "y": [p[1] for p in pts], "color": "#16a34a"})
+
+    if not series:
+        raise ValueError("No valid telemetry samples to plot.")
+    return save_line_chart_svg(
+        output_path=output_path,
+        title=title,
+        x_label="Elapsed Time (s)",
+        y_label="Sensor Value",
+        series=series,
+    )
+
