@@ -1,0 +1,18 @@
+model: Qwen/Qwen2.5-0.5B
+model_revision: main
+prompt_lengths:
+  - 64
+output_lengths:
+  - 16
+  - 32
+  - 64
+  - 128
+precision: float16
+runs: 5
+warmup_runs: 1
+batch_size: 1
+ignore_eos: true
+local_files_only: true
+device: cuda
+backend: transformers
+output_dir: experiments/v2/offline/output_sweep
