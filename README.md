@@ -32,12 +32,14 @@ For isolated `llama.cpp` CUDA setup see [docs/HARDWARE_COMPATIBILITY.md](docs/HA
 
 ## Key Empirical Findings
 
-### Same-GPU Comparison on RTX 5060 Laptop GPU (`8 GiB` Blackwell `sm_120`, WSL2 Ubuntu 24.04)
-- **Offline FP16 (`Qwen2.5-0.5B-Instruct`, rev `7ae557604adf`, `64 in / 64 out`, `n=5`):** `vLLM 0.34.0` (`enforce_eager=True`, FlashAttention-2) `71.78 tok/s` E2E (`0.893 s`) vs. `Transformers 5.22.2` `56.17 tok/s` E2E (`1.140 s`, `19.61 ms` TTFT).
+### Same-GPU Matched FP16 Comparison on RTX 5060 Laptop GPU (`8 GiB` Blackwell `sm_120`, WSL2 Ubuntu 24.04)
+- **Offline FP16 (`Qwen2.5-0.5B-Instruct`, rev `7ae557604adf`, `64 in / 64 out`, `n=5`):** `vLLM 0.34.0` (`enforce_eager=True`, FlashAttention-2) `71.78 tok/s` E2E (`0.893 s`; offline TTFT/decode split unavailable and reported as `None`) vs. `Transformers 5.22.2` `56.17 tok/s` E2E / `56.26 tok/s` decode (`1.140 s`, `19.61 ms` TTFT).
 - **Closed-Loop HTTP Serving (`32 in / 32 out`, FP16, `100` reqs/level, `100%` workload compliant):**
   - `vLLM 0.34.0` (`vllm serve`, CUDA graphs + continuous batching): scales **9.63×** from `c=1` (`171.86 tok/s`, P50 `0.131 s`, TTFT `14.06 ms`) to `c=8` (**`1,654.72 tok/s`**, `51.71 req/s`, P50 `0.146 s`, TTFT `25.20 ms`).
-  - `Transformers` (`LocalOpenAIServer`, serialized GPU lock): `47.95 tok/s` at `c=1` → `37.72 tok/s` at `c=8` (P50 `6.609 s`, TTFT `5,679.41 ms`). At `c=8`, vLLM delivers **43.87× higher throughput** and **225× lower TTFT** on the same GPU.
-- **Open-Loop Poisson Serving (`vLLM 0.34.0`, `32/32`, `n=100`, `seed=42`):** `100/100` compliant with `0` drops at `15 req/s` (`483.64 tok/s`) and `40 req/s` (`1,247.38 tok/s`); bounded backpressure (`--max-pending 16`) peaks at **`71.28 req/s` (`2,281.11 tok/s`)** at `150 req/s` (`56` completed, `44` `dropped_overload`, P99 `0.191 s`).
+  - `Transformers` (`LocalOpenAIServer`, serialized GPU lock): `47.95 tok/s` at `c=1` → `37.72 tok/s` at `c=8` (P50 `6.609 s`, TTFT `5,679.41 ms`). At `c=8`, `vllm serve` delivers **43.87× higher aggregate output throughput** and **225× lower mean Client TTFT** relative to the serialized `LocalOpenAIServer` (`Transformers`) baseline on the same GPU.
+- **Open-Loop Poisson Serving (`vLLM 0.34.0`, `32/32`, `n=100`, `seed=42`):** With `--max-pending 64`, `15 req/s` (`483.64 tok/s`) and `40 req/s` (`1,247.38 tok/s`) completed `100/100` compliant requests with `0` drops. With tighter bounded backpressure (`--max-pending 16`), `60 req/s` completed `94/100` (`6` `dropped_overload`, `1,713.58 tok/s`) and `150 req/s` peaked at **`71.28 req/s` (`2,281.11 tok/s`)** (`56` completed, `44` `dropped_overload`, P99 `0.191 s`).
+
+*(Note: GTX 1650 Max-Q and RTX 5060 results below are measured on different GPUs and are not cross-GPU engine-only comparisons; `Q4_K_M` GGUF results are quantized configuration comparisons rather than matched FP16 engine comparisons.)*
 
 ### GTX 1650 Max-Q (`4 GiB` Turing `sm_75`, Fedora Linux)
 - **Cross-Model FP16 (`64 in / 64 out`, `n=5`):** `EleutherAI/pythia-410m` (`73.81 tok/s`, `1.27 GiB` NVML) > `Qwen/Qwen2.5-0.5B` (`47.40 tok/s`, `1.44 GiB`) > `HuggingFaceTB/SmolLM2-360M` (`37.15 tok/s`, `1.17 GiB`).

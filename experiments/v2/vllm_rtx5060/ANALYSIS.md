@@ -16,7 +16,7 @@
 
 \* Offline `vLLM.LLM.generate()` batches prefill and decode inside a single synchronous call without exposing per-token timestamps; `local-llm-bench` leaves `ttft_s`, `decode_throughput_tok_s`, and `tpot_ms` as `None` rather than fabricating them.
 
-**Key takeaway:** Even in single-request eager offline mode (`enforce_eager=True`), vLLM achieves **1.28×** higher E2E throughput (`71.78` vs. `56.17 tok/s`) due to fused RMSNorm/activation kernels and FlashAttention-2, at the cost of higher cold startup latency (`24.4 s` for `EngineCore` spawn + PagedAttention KV pool allocation) and pre-allocated VRAM (`3.19 GiB` KV cache pool for `278,528` tokens).
+**Key observation:** Even in single-request eager offline mode (`enforce_eager=True`), vLLM measured **1.28×** higher E2E throughput (`71.78` vs. `56.17 tok/s`, consistent with its `FLASH_ATTN` FlashAttention v2 backend and custom fusion passes, though kernel-level attribution was not separately profiled on RTX 5060), at the cost of higher cold startup latency (`24.4 s` for `EngineCore` spawn + PagedAttention KV pool allocation) and pre-allocated VRAM (`3.19 GiB` KV cache pool for `278,528` tokens).
 
 ---
 
@@ -31,7 +31,7 @@
 | `c=4` | `100/100` (`100%`) | `3200` | `28.19` | `901.94` | `21.94` | `3.85` | `0.137` | `0.142` | `0.143` | `0.224` | `83.8 / 95` | `69.1` | `69` |
 | `c=8` | `100/100` (`100%`) | `3200` | **`51.71`** | **`1654.72`** | `25.20` | `3.95` | `0.146` | `0.157` | `0.166` | `0.166` | `79.7 / 97` | `70.4` | `69` |
 
-\* `c=1` P99 reflects an isolated host/WSL scheduling pause on one request while steady-state P50/P95 remained `0.131 s / 0.144 s`.
+\* `c=1` P99 (`2.091 s`) reflects a single high-latency outlier request observed on the shared Windows/WSL2 host while steady-state P50/P95 remained `0.131 s / 0.144 s`.
 
 ### 2.2. Matched `Transformers` (`LocalOpenAIServer`, Serialized GPU Lock, Eager PyTorch)
 
@@ -45,7 +45,7 @@
 ### 2.3. Same-GPU Speedup Analysis
 - At `c=1`, CUDA-graphed `vllm serve` is **3.58×** faster in throughput (`171.86` vs. `47.95 tok/s`) and **5.05×** lower in P50 latency (`0.131 s` vs. `0.661 s`).
 - As concurrency grows from `c=1` to `c=8`, serialized `LocalOpenAIServer` queues requests behind `asyncio.Lock`: throughput stays flat/degrades (`47.95` → `37.72 tok/s`), GPU utilization stays under `27%`, and Client TTFT explodes **215×** (`26.36 ms` → `5,679.41 ms`).
-- Under the exact same workload on the exact same RTX 5060, `vllm serve` scales continuous batching **9.63×** from `c=1` to `c=8` (`171.86` → `1,654.72 tok/s`), keeping P50 latency nearly flat (`0.131 s` → `0.146 s`) and Client TTFT at `25.20 ms` — a **43.87× throughput advantage** and **225× lower TTFT** at `c=8`.
+- Under the exact same workload on the exact same RTX 5060, `vllm serve` scales continuous batching **9.63×** from `c=1` to `c=8` (`171.86` → `1,654.72 tok/s`), keeping P50 latency nearly flat (`0.131 s` → `0.146 s`) and Client TTFT at `25.20 ms` — a **43.87× aggregate output throughput advantage** and **225× lower mean Client TTFT** relative to the serialized `LocalOpenAIServer` (`Transformers`) baseline at `c=8`.
 
 ---
 
@@ -58,8 +58,8 @@
 | `60.0` | Near saturation | `16` | `94 / 6` | `94/94` | `53.55` | `1713.58` | `21.17` | `0.166 / 0.187 / 0.193` | `0.66 / 4.71` |
 | `150.0` | Above saturation (overload) | `16` | `56 / 44` | `56/56` | **`71.28`** | **`2281.11`** | `24.39` | `0.171 / 0.188 / 0.191` | `0.89 / 8.93` |
 
-\* At `r=15.0`, a transient host/WSL scheduling pause elevated tail TTFT/E2E mid-run while still completing `100/100` compliant requests with `0` drops.  
-At `r=60.0` and `r=150.0` with `--max-pending 16`, bounded client-side backpressure sheds excess arrivals (`6%` and `44%` `dropped_overload`, preserved in `requests` and `errors`), allowing vLLM to peak at **`71.28 req/s` (`2,281.11 tok/s`)** while keeping completed-request E2E P99 tightly bounded at `0.191–0.193 s`.
+\* At `r=15.0`, an observed mid-run latency burst on the shared Windows/WSL2 host elevated tail TTFT/E2E while still completing `100/100` compliant requests with `0` drops (root cause was not separately traced at the OS/WDDM scheduler level).  
+Note on `max_pending` settings: `r=15.0` and `r=40.0` used `--max-pending 64` to measure unsaturated steady-state throughput without artificial client-side shedding, whereas `r=60.0` and `r=150.0` used `--max-pending 16` to exercise bounded-queue overload protection (`6%` and `44%` `dropped_overload`, preserved in `requests` and `errors`), allowing vLLM to peak at **`71.28 req/s` (`2,281.11 tok/s`)** while keeping completed-request E2E P99 tightly bounded at `0.191–0.193 s`.
 
 ---
 
