@@ -3,6 +3,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from llm_bench.backends.registry import get_registry
 from llm_bench.benchmark import run_benchmark_experiment
 from llm_bench.comparator import compare_results, render_comparison_table
 from llm_bench.config import BenchmarkConfig, SweepConfig, load_config_file
@@ -35,6 +36,47 @@ def system() -> None:
     table.add_row("CPU Model", str(info["cpu_model"]))
     ram_str = f"{info['host_ram_gib']:.2f} GiB" if info["host_ram_gib"] is not None else "N/A"
     table.add_row("Host RAM", ram_str)
+
+    console.print(table)
+
+
+@app.command()
+def backends() -> None:
+    """Inspect registered inference backends, installation status, and hardware compatibility."""
+    caps_list = get_registry().detect_all()
+
+    table = Table(title="Registered Inference Backends")
+    table.add_column("Backend", style="cyan", no_wrap=True)
+    table.add_column("Installed", no_wrap=True)
+    table.add_column("Version", no_wrap=True)
+    table.add_column("HW Compatible", no_wrap=True)
+    table.add_column("Modes")
+    table.add_column("Features")
+    table.add_column("Unavailable / Blockers")
+
+    for c in caps_list:
+        feats = []
+        if c.supports_cuda:
+            feats.append("CUDA")
+        if c.supports_cpu:
+            feats.append("CPU")
+        if c.supports_static_batching:
+            feats.append("static-batch")
+        if c.supports_continuous_batching:
+            feats.append("continuous-batch")
+        if c.supports_prefix_caching:
+            feats.append("prefix-cache")
+
+        unavail = "; ".join(f"{k}: {v}" for k, v in c.unavailable_features.items()) or "None"
+        table.add_row(
+            c.name,
+            "[green]Yes[/green]" if c.installed else "[yellow]No[/yellow]",
+            c.version or "N/A",
+            "[green]Yes[/green]" if c.hardware_compatible else "[red]No[/red]",
+            ", ".join(c.execution_modes),
+            ", ".join(feats) or "None",
+            unavail,
+        )
 
     console.print(table)
 
