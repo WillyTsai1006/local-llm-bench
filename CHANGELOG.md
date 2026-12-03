@@ -5,6 +5,9 @@ All notable changes to `local-llm-bench` are documented in this file.
 ## [2.0.0] - 2026-12-03
 
 ### Added
+- **Release Hardening & Audits:**
+  - Added regression coverage in `tests/test_result.py` (missing file, corrupt JSON, invalid schema), `batch_size=2` token-ID parity and `cache.get_seq_length()` checks in `tests/test_v1_correctness.py`, and single-token streaming / deterministic constant open-loop checks in `tests/test_serving.py`.
+  - Documented `torch.profiler` CUDA kernel traces for FP16/BF16 prefill and batched decode on TU117 in `docs/FINAL_AUDIT.md`, and external validation plans for `llama.cpp` and `vLLM` (including RTX 5060 `8 GiB` Blackwell `sm_120`) in `docs/HARDWARE_COMPATIBILITY.md`.
 - **Backend Registry & Multi-Backend Integrations:**
   - `BackendRegistry` with capability discovery and `llm-bench backends` CLI command.
   - Distinct `BaseInferenceBackend` (offline) and `BaseServingAdapter` (HTTP serving) interfaces.

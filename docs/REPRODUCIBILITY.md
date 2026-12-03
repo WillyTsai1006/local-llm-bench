@@ -44,6 +44,12 @@ pip install -e ".[ml,dev]"
 ### Automated Test Suite
 ```bash
 .venv/bin/pytest -v tests/
+.venv/bin/python -m pip check
+```
+
+### Clean Wheel Build & Install Verification
+```bash
+.venv/bin/python -m pip wheel --no-build-isolation --no-deps -w /tmp/wheel_dist .
 ```
 
 ### v1.0 Sequence Length Sweep (5 Measured Runs per Cell)

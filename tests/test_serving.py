@@ -213,3 +213,50 @@ async def test_gpu_end_to_end_serving_server_and_telemetry():
         assert res.telemetry.sample_count >= 1
     finally:
         await srv.stop()
+
+
+@pytest.mark.anyio
+async def test_single_token_streaming_and_open_loop_constant_determinism():
+    srv = LocalOpenAIServer(mode="mock", mock_chunk_delay_s=0.002, mock_tokens=1)
+    await srv.start()
+    try:
+        # 1-token streaming response: client_ttft_s present, tpot_ms must be None
+        cfg_one = ServingWorkloadConfig(
+            endpoint=srv.url,
+            model="mock",
+            mode="closed-loop",
+            concurrency=1,
+            num_requests=3,
+            max_new_tokens=1,
+            stream=True,
+            enable_telemetry=False,
+        )
+        res_one = await run_serving_benchmark_async(cfg_one)
+        assert res_one.serving_summary is not None
+        assert res_one.serving_summary.successful_requests == 3
+        assert res_one.serving_summary.client_ttft_s is not None
+        assert res_one.serving_summary.tpot_ms is None
+        assert all(r.tpot_ms is None for r in res_one.requests)
+
+        # Open-loop constant arrival rate spacing check
+        cfg_const = ServingWorkloadConfig(
+            endpoint=srv.url,
+            model="mock",
+            mode="open-loop",
+            arrival_rate=25.0,
+            arrival_pattern="constant",
+            max_pending=16,
+            num_requests=4,
+            max_new_tokens=1,
+            enable_telemetry=False,
+        )
+        items = generate_workload_items(cfg_const)
+        reqs, dropped, _ = await run_open_loop(cfg_const, items)
+        assert dropped == 0
+        assert len(reqs) == 4
+        # Scheduled times must be 0.0, 0.04, 0.08, 0.12
+        for idx, r in enumerate(reqs):
+            assert r.scheduled_submit_s == pytest.approx(idx * 0.04, abs=1e-6)
+            assert r.actual_submit_s >= r.scheduled_submit_s
+    finally:
+        await srv.stop()

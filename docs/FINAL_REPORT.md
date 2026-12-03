@@ -11,6 +11,7 @@
 - **Contracts, Migration & Visualization (`schemas.py`, `result.py`, `comparator.py`, `charts.py`):** Versioned `BenchmarkResultV1` and `BenchmarkResultV2` schemas, `v1 -> v2` migration, comparability mismatch warnings, CSV exporters, and pure-Python SVG charts.
 
 ## 3. Empirical Validation Summary
-- **Automated Tests:** `41 passed, 2 skipped` (`pytest -v tests/`). The 2 skipped tests are `test_llamacpp_real_execution` and `test_vllm_real_execution`.
-- **Real GPU Parity & Experiments:** Verified token-ID parity with `model.generate()`, ran 5-run input/output sweeps, interleaved telemetry overhead trials, precision/batching studies, and 100-request closed-loop & open-loop live GPU HTTP serving sweeps on GTX 1650 Max-Q (`Qwen/Qwen2.5-0.5B`).
-- **Blockers:** Real hardware execution of `llamacpp` and `vllm` backends remains blocked locally because `llama-cpp-python`/GGUF weights and `vllm` (Python 3.15 + 4 GiB GTX 1650 Max-Q without Tensor Cores) are absent in the host environment.
+- **Automated Tests:** `45 passed, 2 skipped, 0 failed` (`pytest -v tests/`). The 2 skipped tests are `test_llamacpp_real_execution` and `test_vllm_real_execution`.
+- **Real GPU Parity & Profiler Diagnostics:** Verified token-ID parity with `model.generate()` (`batch=1` and `batch=2`), KV-cache growth (`get_seq_length()`), `torch.profiler` root-cause explanation of TTFT tiling / `batch>=2` / BF16 prefill kernels (see `docs/FINAL_AUDIT.md`), 5-run input/output sweeps, interleaved telemetry trials, precision/batching studies, and 100-request closed-loop & open-loop live GPU HTTP serving sweeps on GTX 1650 Max-Q (`Qwen/Qwen2.5-0.5B`).
+- **Package Hygiene:** `local_llm_bench-2.0.0-py3-none-any.whl` built and verified in an isolated environment without optional backend dependencies.
+- **Blockers:** Real hardware execution of `llamacpp` and `vllm` backends remains blocked locally because `llama-cpp-python`/GGUF weights and `vllm` (Python 3.15.2 + 4 GiB GTX 1650 Max-Q without Tensor Cores) are absent in the host environment.

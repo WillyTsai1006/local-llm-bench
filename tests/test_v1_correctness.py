@@ -239,5 +239,41 @@ def test_gpu_manual_decode_matches_hf_generate_token_ids():
                     max_new_tokens=backend.max_position_embeddings + 10,
                     enable_telemetry=False,
                 )
+
+        # 6. Static batching (batch_size=2) parity check vs HF model.generate()
+        batched_manual = backend.generate(
+            prompt=prompt,
+            max_new_tokens=8,
+            ignore_eos=True,
+            batch_size=2,
+            temperature=0.0,
+            enable_telemetry=False,
+        )
+        batched_ids = inputs["input_ids"].expand(2, -1).contiguous()
+        batched_mask = inputs["attention_mask"].expand(2, -1).contiguous()
+        with torch.inference_mode():
+            hf_batched = backend.model.generate(
+                input_ids=batched_ids,
+                attention_mask=batched_mask,
+                max_new_tokens=8,
+                min_new_tokens=8,
+                do_sample=False,
+                use_cache=True,
+                pad_token_id=backend.tokenizer.pad_token_id,
+            )
+        hf_batched_row0 = hf_batched[0, batched_ids.shape[1]:].tolist()
+        assert batched_manual.batch_size == 2
+        assert batched_manual.generated_token_ids == hf_batched_row0
+
+        # 7. Explicit KV-cache sequence length verification
+        with torch.inference_mode():
+            prefill_out = backend.model(input_ids=inputs["input_ids"], attention_mask=inputs["attention_mask"], use_cache=True)
+            cache = prefill_out.cache if hasattr(prefill_out, "cache") and prefill_out.cache is not None else prefill_out.past_key_values
+            assert cache.get_seq_length() == inputs["input_ids"].shape[1]
+            nxt = torch.argmax(prefill_out.logits[:, -1, :], dim=-1, keepdim=True)
+            mask2 = torch.ones((1, inputs["input_ids"].shape[1] + 1), device="cuda", dtype=inputs["attention_mask"].dtype)
+            step_out = backend.model(input_ids=nxt, attention_mask=mask2, cache=cache, use_cache=True)
+            cache2 = step_out.cache if hasattr(step_out, "cache") and step_out.cache is not None else step_out.past_key_values
+            assert cache2.get_seq_length() == inputs["input_ids"].shape[1] + 1
     finally:
         backend.shutdown()
