@@ -49,6 +49,7 @@ def test_cli_backends_command():
 
 def test_infer_gguf_quantization():
     assert infer_gguf_quantization("/models/qwen2.5-0.5b-instruct-q4_k_m.gguf") == "Q4_K_M"
+    assert infer_gguf_quantization("/models/qwen2.5-0.5b-instruct-fp16.gguf") == "FP16"
     assert infer_gguf_quantization("model-Q8_0.gguf") == "Q8_0"
     assert infer_gguf_quantization("plain.gguf") is None
 
@@ -175,8 +176,111 @@ def test_llamacpp_real_execution():
     backend.shutdown()
 
 
+def test_vllm_mocked_fixed_prompt_tokens():
+    mock_tok = SimpleNamespace(bos_token_id=None, eos_token_id=151645)
+    captured_prompts = []
+
+    def fake_generate(prompts, sampling_params, use_tqdm=False):
+        captured_prompts.extend(prompts)
+        first = prompts[0]
+        p_ids = first["prompt_token_ids"] if isinstance(first, dict) else first.prompt_token_ids
+        return [
+            SimpleNamespace(
+                prompt_token_ids=list(p_ids),
+                outputs=[SimpleNamespace(token_ids=[10, 20, 30, 40], text="ok")],
+            )
+        ]
+
+    mock_llm = SimpleNamespace(
+        get_tokenizer=lambda: mock_tok,
+        generate=fake_generate,
+        llm_engine=SimpleNamespace(model_config=SimpleNamespace(revision="rev123", hf_config=None), engine_core=None),
+    )
+    fake_pkg = SimpleNamespace(
+        __version__="0.34.0-mock",
+        LLM=MagicMock(return_value=mock_llm),
+        SamplingParams=lambda **kw: SimpleNamespace(**kw),
+    )
+
+    backend = VLLMBackend()
+    with (
+        patch("llm_bench.backends.vllm._detect_vllm_package", return_value=fake_pkg),
+        patch("llm_bench.backends.vllm.check_vllm_hardware_compatibility", return_value=(True, [])),
+    ):
+        cfg = BenchmarkConfig(model="Qwen/Qwen2.5-0.5B-Instruct", model_revision="rev123", backend="vllm")
+        load_t = backend.load_model(cfg)
+        assert load_t >= 0.0
+        assert backend.resolved_model_revision == "rev123"
+        out = backend.generate(
+            prompt="ignored",
+            max_new_tokens=4,
+            ignore_eos=True,
+            fixed_prompt_tokens=64,
+            enable_telemetry=False,
+        )
+        assert out.prompt_tokens == 64
+        assert out.generated_tokens == 4
+        assert out.ttft_s is None
+        assert out.decode_throughput_tok_s is None
+        assert out.tpot_ms is None
+        assert out.e2e_throughput_tok_s is not None and out.e2e_throughput_tok_s > 0
+        backend.shutdown()
+
+
 @pytest.mark.vllm
 def test_vllm_real_execution():
+    import os
+
     pkg = _detect_vllm_package()
     if pkg is None:
-        pytest.skip("BLOCKED: vllm is not installed (Python 3.15 + 4 GiB GTX 1650 Max-Q without Tensor Cores).")
+        pytest.skip("BLOCKED: vllm is not installed in this environment.")
+    hw_ok, reasons = check_vllm_hardware_compatibility()
+    if not hw_ok:
+        pytest.skip("BLOCKED: " + " | ".join(reasons))
+
+    model_id = os.environ.get("LLM_BENCH_VLLM_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
+    revision = os.environ.get("LLM_BENCH_VLLM_REVISION", "7ae557604adf67be50417f59c2c2f167def9a775")
+
+    backend = VLLMBackend()
+    cfg = BenchmarkConfig(
+        model=model_id,
+        model_revision=revision,
+        backend="vllm",
+        precision="float16",
+        n_ctx=2048,
+        gpu_memory_utilization=0.55,
+        enforce_eager=True,
+        seed=42,
+    )
+    try:
+        load_t = backend.load_model(cfg)
+        assert load_t > 0.0
+
+        # 1. Fixed-length generation (ignore_eos=True)
+        fixed_out = backend.generate(
+            prompt="Explain Linux virtual memory:",
+            max_new_tokens=16,
+            ignore_eos=True,
+            temperature=0.0,
+            fixed_prompt_tokens=32,
+            enable_telemetry=True,
+        )
+        assert fixed_out.prompt_tokens == 32
+        assert fixed_out.generated_tokens == 16
+        assert fixed_out.ttft_s is None
+        assert fixed_out.decode_throughput_tok_s is None
+        assert fixed_out.e2e_throughput_tok_s is not None and fixed_out.e2e_throughput_tok_s > 0
+        assert fixed_out.nvml_peak_used_gib is not None and fixed_out.nvml_peak_used_gib > 0
+
+        # 2. Natural EOS generation (ignore_eos=False)
+        nat_out = backend.generate(
+            prompt="Say hello in one word.",
+            max_new_tokens=32,
+            ignore_eos=False,
+            temperature=0.0,
+            enable_telemetry=False,
+        )
+        assert nat_out.prompt_tokens > 0
+        assert 1 <= nat_out.generated_tokens <= 32
+    finally:
+        backend.shutdown()

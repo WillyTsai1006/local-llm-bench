@@ -29,6 +29,7 @@ class LocalOpenAIServer:
         self,
         mode: str = "mock",
         model_name: str = "Qwen/Qwen2.5-0.5B",
+        model_revision: str = "main",
         precision: str = "float16",
         host: str = "127.0.0.1",
         port: int = 0,
@@ -38,6 +39,7 @@ class LocalOpenAIServer:
     ) -> None:
         self.mode = mode
         self.model_name = model_name
+        self.model_revision = model_revision
         self.precision = precision
         self.host = host
         self.port = port
@@ -57,6 +59,8 @@ class LocalOpenAIServer:
             self._backend = TransformersBackend()
             cfg = BenchmarkConfig(
                 model=self.model_name,
+                model_revision=self.model_revision,
+                tokenizer_revision=self.model_revision,
                 precision=self.precision,  # type: ignore
                 device="cuda" if (TORCH_AVAILABLE and torch is not None and torch.cuda.is_available()) else "cpu",
                 local_files_only=True,

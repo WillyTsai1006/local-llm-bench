@@ -3,6 +3,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from llm_bench.backends.llamacpp import infer_gguf_quantization
 from llm_bench.result import load_result_any
 from llm_bench.schemas import BenchmarkResultV2
 
@@ -12,6 +13,21 @@ console = Console()
 def _measured_runs(res: BenchmarkResultV2):
     measured = [r for r in res.runs if not r.is_warmup and not r.is_cold]
     return measured if measured else res.runs
+
+
+def _resolve_weight_precision(res: BenchmarkResultV2) -> str | None:
+    if res.metadata.weight_precision:
+        return res.metadata.weight_precision
+    wp = res.workload.get("weight_precision")
+    if wp:
+        return str(wp)
+    model_str = str(res.workload.get("model", ""))
+    if res.backend.name == "llamacpp" or model_str.lower().endswith(".gguf"):
+        inferred = infer_gguf_quantization(model_str)
+        if inferred:
+            return inferred
+    prec = res.workload.get("precision")
+    return str(prec) if prec is not None else None
 
 
 def check_comparability(results: list[BenchmarkResultV2]) -> list[str]:
@@ -31,7 +47,21 @@ def check_comparability(results: list[BenchmarkResultV2]) -> list[str]:
 
     precisions = {r.workload.get("precision") for r in results if r.workload.get("precision") is not None}
     if len(precisions) > 1:
-        warnings.append(f"Mixed precisions detected: {sorted(str(p) for p in precisions)}.")
+        warnings.append(f"Mixed compute precisions detected: {sorted(str(p) for p in precisions)}.")
+
+    weight_precisions = {_resolve_weight_precision(r) for r in results if _resolve_weight_precision(r) is not None}
+    if len(weight_precisions) > 1:
+        warnings.append(
+            f"Mixed weight precisions / quantizations detected: {sorted(str(w) for w in weight_precisions)} "
+            "(configuration comparison, not engine-only)."
+        )
+
+    gpus = {r.system.gpu_name for r in results if r.system.gpu_name}
+    if len(gpus) > 1:
+        warnings.append(
+            f"Multiple GPUs compared: {sorted(str(g) for g in gpus)} "
+            "(hardware differs; not an engine-only comparison)."
+        )
 
     ignore_eos_set = {r.workload.get("ignore_eos") for r in results if r.workload.get("ignore_eos") is not None}
     if len(ignore_eos_set) > 1:
@@ -114,13 +144,18 @@ def render_comparison_table(results: list[BenchmarkResultV2]) -> Table:
         model_name = str(res.workload.get("model", "unknown")).split("/")[-1]
         if res.mode == "offline" and res.offline_summary is not None:
             s = res.offline_summary
-            prec = str(res.workload.get("precision", "fp16"))
+            prec = _resolve_weight_precision(res) or "fp16"
             batch = res.workload.get("batch_size", 1)
             mruns = _measured_runs(res)
             p_tok = mruns[0].prompt_tokens if mruns else 0
             g_tok = mruns[0].generated_tokens if mruns else 0
             ttft_str = f"{s.ttft_s.mean * 1000.0:.2f}" if s.ttft_s else "N/A"
-            thr_str = f"{s.decode_throughput_tok_s.mean:.2f}" if s.decode_throughput_tok_s else "N/A"
+            if s.decode_throughput_tok_s:
+                thr_str = f"{s.decode_throughput_tok_s.mean:.2f}"
+            elif s.e2e_throughput_tok_s:
+                thr_str = f"{s.e2e_throughput_tok_s.mean:.2f} (e2e)"
+            else:
+                thr_str = "N/A"
             e2e_str = f"{s.e2e_latency_s.mean:.3f} / {(s.e2e_latency_s.p95 or s.e2e_latency_s.max):.3f}"
             mem_val = s.pytorch_peak_allocated_gib if s.pytorch_peak_allocated_gib is not None else s.nvml_peak_used_gib
             mem_str = f"{mem_val:.2f}" if mem_val is not None else "N/A"

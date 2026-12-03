@@ -37,7 +37,7 @@ def _detect_llamacpp_package():
 
 def infer_gguf_quantization(model_path: str) -> str | None:
     name = Path(model_path).name.upper()
-    m = re.search(r"(Q\d+_[A-Z0-9_]+|F16|BF16|F32|IQ\d+_[A-Z0-9]+)", name)
+    m = re.search(r"(Q\d+_[A-Z0-9_]+|FP16|F16|BF16|FP32|F32|IQ\d+_[A-Z0-9]+)", name)
     return m.group(1) if m else None
 
 

@@ -101,3 +101,26 @@ def test_comparison_loading_and_render(tmp_path: Path, sample_result: BenchmarkR
     assert len(results) == 2
     table = render_comparison_table(results)
     assert table is not None
+
+
+def test_comparability_distinguishes_gguf_weight_precision_and_gpu(sample_result: BenchmarkResultV1):
+    from llm_bench.comparator import _resolve_weight_precision, check_comparability
+    from llm_bench.schemas import migrate_v1_to_v2
+
+    r_tf = migrate_v1_to_v2(sample_result.model_copy(deep=True))
+    r_tf.system.gpu_name = "NVIDIA GeForce RTX 5060 Laptop GPU"
+    r_tf.metadata.weight_precision = "float16"
+    r_tf.metadata.compute_precision = "float16"
+
+    r_gguf = migrate_v1_to_v2(sample_result.model_copy(deep=True))
+    r_gguf.backend.name = "llamacpp"
+    r_gguf.workload["model"] = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+    r_gguf.workload["precision"] = "float16"  # legacy default should not hide Q4_K_M weights
+    r_gguf.system.gpu_name = "NVIDIA GeForce GTX 1650 with Max-Q Design"
+
+    assert _resolve_weight_precision(r_tf) == "float16"
+    assert _resolve_weight_precision(r_gguf) == "Q4_K_M"
+
+    warnings = check_comparability([r_tf, r_gguf])
+    assert any("Mixed weight precisions" in w for w in warnings)
+    assert any("Multiple GPUs compared" in w for w in warnings)

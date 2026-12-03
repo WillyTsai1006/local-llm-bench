@@ -233,7 +233,11 @@ def export_v2_comparison_csv(results: list[BenchmarkResultV2], output_path: str)
                     "workload_compliance_rate": 1.0,
                     "is_workload_compliant": True,
                     "req_per_s": None,
-                    "output_tok_per_s": s.decode_throughput_tok_s.mean if s.decode_throughput_tok_s else None,
+                    "output_tok_per_s": (
+                        s.decode_throughput_tok_s.mean
+                        if s.decode_throughput_tok_s
+                        else (s.e2e_throughput_tok_s.mean if s.e2e_throughput_tok_s else None)
+                    ),
                     "ttft_mean_ms": (s.ttft_s.mean * 1000.0) if s.ttft_s else None,
                     "e2e_p50_s": s.e2e_latency_s.median,
                     "e2e_p95_s": s.e2e_latency_s.p95,

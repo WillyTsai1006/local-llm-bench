@@ -173,24 +173,37 @@ def run_benchmark_experiment(
 
         benchmark_id = f"bench_{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
 
+        if config.backend == "llamacpp":
+            weight_precision = getattr(backend, "quantization", None) or "gguf-unknown"
+            compute_precision = "gguf-runtime"
+        else:
+            weight_precision = config.precision
+            compute_precision = config.precision
+
         metadata = ExperimentMetadata(
             benchmark_id=benchmark_id,
             timestamp_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             git_commit=get_git_commit(),
             command="llm-bench",
-            tool_version="1.0.0",
+            tool_version="2.0.0",
             resolved_model_revision=getattr(backend, "resolved_model_revision", None),
             resolved_tokenizer_revision=getattr(backend, "resolved_tokenizer_revision", None),
             max_position_embeddings=getattr(backend, "max_position_embeddings", None),
+            weight_precision=weight_precision,
+            compute_precision=compute_precision,
         )
     finally:
         backend.shutdown()
+
+    config_dump = config.model_dump()
+    config_dump["weight_precision"] = weight_precision
+    config_dump["compute_precision"] = compute_precision
 
     return BenchmarkResultV1(
         schema_version="1.0.0",
         metadata=metadata,
         system=system_info,
-        config=config.model_dump(),
+        config=config_dump,
         summary=summary,
         runs=all_runs,
         output={

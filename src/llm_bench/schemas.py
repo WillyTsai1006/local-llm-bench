@@ -85,6 +85,8 @@ class ExperimentMetadata(BaseModel):
     resolved_model_revision: str | None = None
     resolved_tokenizer_revision: str | None = None
     max_position_embeddings: int | None = None
+    weight_precision: str | None = None
+    compute_precision: str | None = None
 
 
 class BenchmarkResultV1(BaseModel):

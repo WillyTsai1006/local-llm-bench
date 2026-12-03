@@ -95,6 +95,7 @@ def backends() -> None:
 @app.command()
 def run(
     model: str = typer.Option("Qwen/Qwen2.5-0.5B", "--model", "-m", help="Hugging Face model ID or local directory"),
+    model_revision: str = typer.Option("main", "--model-revision", help="Git revision/commit hash of the model"),
     prompt: str = typer.Option("Explain Linux virtual memory in simple terms.", "--prompt", "-p", help="Benchmark input prompt"),
     runs: int = typer.Option(5, "--runs", "-r", min=1, help="Number of measured runs"),
     warmup_runs: int = typer.Option(1, "--warmup-runs", "-w", min=0, help="Number of warm-up runs (discarded from stats)"),
@@ -104,6 +105,7 @@ def run(
     precision: str = typer.Option("float16", "--precision", help="Model precision: float16, bfloat16, float32"),
     device: str = typer.Option("cuda", "--device", help="Target execution device (cuda or cpu)"),
     backend: str = typer.Option("transformers", "--backend", help="Inference backend"),
+    gpu_memory_utilization: float = typer.Option(0.75, "--gpu-memory-utilization", help="Target VRAM fraction (vLLM)"),
     seed: int = typer.Option(42, "--seed", help="Random seed for reproducibility"),
     ignore_eos: bool = typer.Option(True, "--ignore-eos/--natural-eos", help="Ignore EOS for fixed token generation"),
     local_files_only: bool = typer.Option(True, "--local-files-only/--allow-hub", help="Force offline loading from cache"),
@@ -118,6 +120,8 @@ def run(
     else:
         config = BenchmarkConfig(
             model=model,
+            model_revision=model_revision,
+            tokenizer_revision=model_revision,
             prompt=prompt,
             runs=runs,
             warmup_runs=warmup_runs,
@@ -127,6 +131,7 @@ def run(
             precision=precision,  # type: ignore
             device=device,
             backend=backend,
+            gpu_memory_utilization=gpu_memory_utilization,
             seed=seed,
             ignore_eos=ignore_eos,
             local_files_only=local_files_only,

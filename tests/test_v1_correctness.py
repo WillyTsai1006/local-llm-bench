@@ -268,12 +268,18 @@ def test_gpu_manual_decode_matches_hf_generate_token_ids():
         # 7. Explicit KV-cache sequence length verification
         with torch.inference_mode():
             prefill_out = backend.model(input_ids=inputs["input_ids"], attention_mask=inputs["attention_mask"], use_cache=True)
-            cache = prefill_out.cache if hasattr(prefill_out, "cache") and prefill_out.cache is not None else prefill_out.past_key_values
+            use_cache_attr = hasattr(prefill_out, "cache") and prefill_out.cache is not None
+            cache = prefill_out.cache if use_cache_attr else prefill_out.past_key_values
             assert cache.get_seq_length() == inputs["input_ids"].shape[1]
             nxt = torch.argmax(prefill_out.logits[:, -1, :], dim=-1, keepdim=True)
             mask2 = torch.ones((1, inputs["input_ids"].shape[1] + 1), device="cuda", dtype=inputs["attention_mask"].dtype)
-            step_out = backend.model(input_ids=nxt, attention_mask=mask2, cache=cache, use_cache=True)
-            cache2 = step_out.cache if hasattr(step_out, "cache") and step_out.cache is not None else step_out.past_key_values
+            step_kwargs = {"input_ids": nxt, "attention_mask": mask2, "use_cache": True}
+            if use_cache_attr:
+                step_kwargs["cache"] = cache
+            else:
+                step_kwargs["past_key_values"] = cache
+            step_out = backend.model(**step_kwargs)
+            cache2 = step_out.cache if use_cache_attr else step_out.past_key_values
             assert cache2.get_seq_length() == inputs["input_ids"].shape[1] + 1
     finally:
         backend.shutdown()

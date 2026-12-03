@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import importlib
 import importlib.util
 import sys
@@ -120,17 +121,39 @@ class VLLMBackend(BaseInferenceBackend):
         self.max_model_len = getattr(config, "n_ctx", 2048)
         self.max_position_embeddings = self.max_model_len
 
+        requested_util = float(getattr(config, "gpu_memory_utilization", 0.75))
+        if TORCH_AVAILABLE and torch is not None and torch.cuda.is_available():
+            try:
+                free_b, total_b = torch.cuda.mem_get_info(0)
+                if total_b > 0:
+                    free_frac = free_b / total_b
+                    safe_max = max(0.15, round(free_frac - 0.08, 2))
+                    if requested_util > safe_max:
+                        requested_util = safe_max
+            except Exception:
+                pass
+
+        revision = getattr(config, "model_revision", "main")
         start = time.perf_counter()
         self.llm = pkg.LLM(
             model=config.model,
-            revision=getattr(config, "model_revision", "main"),
+            revision=revision,
             dtype=getattr(config, "precision", "float16"),
             max_model_len=self.max_model_len,
-            gpu_memory_utilization=getattr(config, "gpu_memory_utilization", 0.75),
+            gpu_memory_utilization=requested_util,
             enforce_eager=getattr(config, "enforce_eager", True),
             seed=getattr(config, "seed", 42),
         )
         end = time.perf_counter()
+
+        resolved_rev: str | None = None
+        try:
+            mc = getattr(getattr(self.llm, "llm_engine", None), "model_config", None)
+            hf_cfg = getattr(mc, "hf_config", None)
+            resolved_rev = getattr(hf_cfg, "_commit_hash", None) or getattr(mc, "revision", None)
+        except Exception:
+            resolved_rev = None
+        self.resolved_model_revision = resolved_rev or revision
         return end - start
 
     def generate(
@@ -153,7 +176,40 @@ class VLLMBackend(BaseInferenceBackend):
         if pkg is None:
             raise RuntimeError("vllm package unavailable.")
 
-        prompts = [prompt] * batch_size
+        if fixed_prompt_tokens is not None and fixed_prompt_tokens > 0:
+            tok = self.llm.get_tokenizer()
+            eos_id = getattr(tok, "eos_token_id", None)
+            base_token = getattr(tok, "bos_token_id", None)
+            fill_token = 100 if 100 != eos_id else 101
+            if base_token is None:
+                base_token = fill_token
+            token_ids = [base_token] + [fill_token] * max(fixed_prompt_tokens - 1, 0)
+            token_ids = token_ids[:fixed_prompt_tokens]
+            try:
+                from vllm.inputs import TokensPrompt
+                prompt_item: Any = TokensPrompt(prompt_token_ids=token_ids)
+            except Exception:
+                prompt_item = {"prompt_token_ids": token_ids}
+            prompts: list[Any] = [prompt_item] * batch_size
+        else:
+            prompts = [prompt] * batch_size
+
+        if max_new_tokens == 0:
+            prompt_len = fixed_prompt_tokens if (fixed_prompt_tokens is not None and fixed_prompt_tokens > 0) else len(self.llm.get_tokenizer().encode(prompt))
+            return GenerationOutput(
+                text="",
+                prompt_tokens=prompt_len,
+                generated_tokens=0,
+                generated_token_ids=[],
+                batch_size=batch_size,
+                ttft_s=None,
+                decode_latency_s=None,
+                e2e_latency_s=0.0,
+                decode_throughput_tok_s=None,
+                e2e_throughput_tok_s=None,
+                tpot_ms=None,
+            )
+
         sampling_params = pkg.SamplingParams(
             max_tokens=max_new_tokens,
             temperature=temperature,
@@ -202,7 +258,16 @@ class VLLMBackend(BaseInferenceBackend):
         )
 
     def shutdown(self) -> None:
+        if self.llm is not None:
+            engine = getattr(self.llm, "llm_engine", None)
+            engine_core = getattr(engine, "engine_core", None)
+            if engine_core is not None and hasattr(engine_core, "shutdown"):
+                try:
+                    engine_core.shutdown()
+                except Exception:
+                    pass
         self.llm = None
+        gc.collect()
         if TORCH_AVAILABLE and torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
 
